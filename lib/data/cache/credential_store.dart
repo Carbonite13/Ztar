@@ -49,24 +49,34 @@ class CredentialStore {
 
   /// Restores the active session on PWA startup, or returns null if logged out.
   Future<UserSession?> restoreSession() async {
-    final values = await Future.wait([
-      _secureStorage.read(key: AppConfig.keyUserId),
-      _secureStorage.read(key: AppConfig.keyUsername),
-      _secureStorage.read(key: AppConfig.keyApiToken),
-    ]);
+    try {
+      final values = await Future.wait([
+        _secureStorage.read(key: AppConfig.keyUserId),
+        _secureStorage.read(key: AppConfig.keyUsername),
+        _secureStorage.read(key: AppConfig.keyApiToken),
+      ]);
 
-    final userId = values[0];
-    final username = values[1];
-    final apiToken = values[2];
+      final userId = values[0];
+      final username = values[1];
+      final apiToken = values[2];
 
-    if (userId == null ||
-        username == null ||
-        apiToken == null ||
-        apiToken.isEmpty) {
+      if (userId == null ||
+          username == null ||
+          apiToken == null ||
+          apiToken.isEmpty) {
+        return null;
+      }
+
+      return UserSession(
+        userId: userId,
+        username: username,
+        apiToken: apiToken,
+      );
+    } catch (_) {
+      // Wipe corrupted WebCrypto entries and fall back to login
+      await clearSession();
       return null;
     }
-
-    return UserSession(userId: userId, username: username, apiToken: apiToken);
   }
 
   /// Clears active session tokens when switching users without wiping

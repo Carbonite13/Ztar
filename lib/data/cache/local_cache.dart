@@ -1,13 +1,11 @@
-import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:ztar/data/network/api_client.dart';
 
-/// Alias for JSON key-value maps to keep generic signatures flat and readable.
-typedef JsonMap = Map<String, dynamic>;
-
-/// Persists the last known dashboard payload locally for instant startup rendering.
+/// Encrypted browser storage wrapper for offline dashboard snapshots.
 class LocalCache {
-  static const String _dashboardSnapshotKey = 'ledger_dashboard_snapshot_v1';
+  static const String _dashboardSnapshotKey = 'ztar_dashboard_snapshot';
+
   final FlutterSecureStorage _storage;
 
   LocalCache({FlutterSecureStorage? storage})
@@ -15,38 +13,42 @@ class LocalCache {
             const FlutterSecureStorage(
               webOptions: WebOptions(
                 dbName: 'ledger_secure_vault',
-                publicKey: 'ledger_webcrypto_key',
+                publicKey: 'ledger_vault_key',
               ),
             );
 
-  /// Saves raw dashboard JSON map for the active user.
-  Future<void> saveDashboardSnapshot(
-    String userId,
-    JsonMap payload,
-  ) async {
-    final scopedKey = '${_dashboardSnapshotKey}_$userId';
-    await _storage.write(key: scopedKey, value: jsonEncode(payload));
+  String _scopedKey(String userId) => '${_dashboardSnapshotKey}_$userId';
+
+  /// Persists the latest transactions and notes snapshot for [userId].
+  Future<void> writeDashboardSnapshot(String userId, JsonMap snapshot) async {
+    final encoded = jsonEncode(snapshot);
+    await _storage.write(
+      key: _scopedKey(userId),
+      value: encoded,
+    );
   }
 
-  /// Reads cached dashboard JSON map if available.
+  /// Reads the cached dashboard snapshot for [userId], self-healing by
+  /// clearing corrupted WebCrypto entries if decryption fails.
   Future<JsonMap?> readDashboardSnapshot(String userId) async {
-    final scopedKey = '${_dashboardSnapshotKey}_$userId';
-    final raw = await _storage.read(key: scopedKey);
-    if (raw == null || raw.isEmpty) return null;
-
     try {
+      final raw = await _storage.read(key: _scopedKey(userId));
+      if (raw == null || raw.isEmpty) return null;
+
       final decoded = jsonDecode(raw);
-      if (decoded is JsonMap) {
-        return decoded;
-      }
-      return null;
+      return decoded is JsonMap ? decoded : null;
     } catch (_) {
+      await clearSnapshot(userId);
       return null;
     }
   }
 
-  /// Removes cached snapshot on explicit logout.
+  /// Removes the cached dashboard snapshot for [userId].
   Future<void> clearSnapshot(String userId) async {
-    await _storage.delete(key: '${_dashboardSnapshotKey}_$userId');
+    try {
+      await _storage.delete(key: _scopedKey(userId));
+    } catch (_) {
+      // Ignore storage cleanup errors
+    }
   }
 }
