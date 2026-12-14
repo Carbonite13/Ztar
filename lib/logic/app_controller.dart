@@ -418,6 +418,42 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  Future<bool> updateNote({
+    required String id,
+    required String title,
+    required String content,
+  }) async {
+    final activeSession = session;
+    if (activeSession == null) return false;
+
+    final cleanTitle = title.trim();
+    final cleanContent = content.trim();
+    if (cleanTitle.isEmpty && cleanContent.isEmpty) {
+      return false;
+    }
+
+    try {
+      await db.updateNoteContentLocal(
+        id: id,
+        title: cleanTitle,
+        content: cleanContent,
+      );
+
+      await _reloadFromSqlite(activeSession.userId);
+      notifyListeners();
+
+      unawaited(syncIfNeeded(manual: false));
+      return true;
+    } catch (e) {
+      presentDomainError(
+        e,
+        fallbackDomain: ErrorDomain.notes,
+        genericMessage: 'Could not update note in local database.',
+      );
+      return false;
+    }
+  }
+
   Future<void> togglePinNote(String id, bool pinned) async {
     final activeSession = session;
     if (activeSession == null) return;

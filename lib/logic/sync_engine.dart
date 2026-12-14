@@ -161,7 +161,11 @@ class SyncEngine {
         );
         pushed++;
       } else if (note.syncStatus == SyncStatus.pendingUpdate) {
-        final updatedMap = await api.updateNotePin(note.id, note.isPinned);
+        final updatedMap = await api.updateNote(note.id, <String, dynamic>{
+          'title': note.title,
+          'content': note.content,
+          'pinned': note.isPinned,
+        });
         final serverNote = updatedMap.isNotEmpty
             ? NoteEntry.fromJson(updatedMap)
             : note.copyWith(syncStatus: SyncStatus.synced);
@@ -170,10 +174,6 @@ class SyncEngine {
           serverNote: serverNote,
           userId: userId,
         );
-        pushed++;
-      } else if (note.syncStatus == SyncStatus.pendingDelete) {
-        await api.deleteNote(note.id);
-        await db.hardDeleteNote(note.id);
         pushed++;
       }
     }

@@ -39,7 +39,7 @@ class ApiClient {
       request: () => _client.post(
         _uri('/auth/login'),
         headers: _headers(includeToken: false),
-        body: jsonEncode({
+        body: jsonEncode(<String, dynamic>{
           'username': username,
           'passcode': passcode,
         }),
@@ -89,15 +89,19 @@ class ApiClient {
     );
   }
 
-  Future<JsonMap> updateNotePin(String id, bool pinned) async {
+  Future<JsonMap> updateNote(String id, JsonMap payload) async {
     return _send(
       domain: ErrorDomain.notes,
       request: () => _client.patch(
         _uri('/notes/$id'),
         headers: _headers(),
-        body: jsonEncode({'pinned': pinned}),
+        body: jsonEncode(payload),
       ),
     );
+  }
+
+  Future<JsonMap> updateNotePin(String id, bool pinned) async {
+    return updateNote(id, <String, dynamic>{'pinned': pinned});
   }
 
   Future<void> deleteNote(String id) async {
