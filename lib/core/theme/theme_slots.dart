@@ -1,6 +1,37 @@
 import 'dart:convert';
 import 'package:flutter/services.dart';
 
+/// Parsed visual configuration for the expense/ledger entry modal.
+class ExpenseModalConfig {
+  final String titleText;
+  final Color backgroundColor;
+  final Color borderColor;
+  final double borderWidth;
+  final double borderRadius;
+  final Color handleColor;
+  final Color titleColor;
+  final Color backdropColor;
+  final double backdropBlurSigma;
+  final Color inputBorderColor;
+  final Color inputFocusedBorderColor;
+  final double inputBorderRadius;
+
+  const ExpenseModalConfig({
+    required this.titleText,
+    required this.backgroundColor,
+    required this.borderColor,
+    required this.borderWidth,
+    required this.borderRadius,
+    required this.handleColor,
+    required this.titleColor,
+    required this.backdropColor,
+    required this.backdropBlurSigma,
+    required this.inputBorderColor,
+    required this.inputFocusedBorderColor,
+    required this.inputBorderRadius,
+  });
+}
+
 /// Parsed visual preset for flashcards defined under `flashcard_presets` in JSON.
 class FlashcardPresetConfig {
   final String? defaultTitle;
@@ -43,7 +74,6 @@ class ThemeSlots {
   final Color canvasStroke;
   final Color indicatorPositive;
   final Color indicatorNegative;
-  final String fontFamily;
 
   // Entry auth screen animated SVG controls
   final String authBackgroundSvgPath;
@@ -56,8 +86,33 @@ class ThemeSlots {
   final Color backgroundGradientBottom;
   final double backgroundGradientFadeEnd;
 
+  // Expense/ledger entry modal styling
+  final ExpenseModalConfig expenseModal;
+
   // Named flashcard style presets (e.g. error, success, warning, info)
   final Map<String, FlashcardPresetConfig> flashcardPresets;
+
+  // font settings
+  final String fontFamily;
+  final String fallbackSansFontFamily;
+  final String monoFontFamily;
+  final String fallbackMonoFontFamily;
+
+  List<String> get sansFontFamilyFallback => <String>[
+        if (fontFamily.trim().isNotEmpty) fontFamily.trim(),
+        if (fallbackSansFontFamily.trim().isNotEmpty)
+          fallbackSansFontFamily.trim()
+        else
+          'sans-serif',
+      ];
+
+  List<String> get monoFontFamilyFallback => <String>[
+        if (monoFontFamily.trim().isNotEmpty) monoFontFamily.trim(),
+        if (fallbackMonoFontFamily.trim().isNotEmpty)
+          fallbackMonoFontFamily.trim()
+        else
+          'monospace',
+      ];
 
   const ThemeSlots({
     required this.canvasBase,
@@ -83,6 +138,10 @@ class ThemeSlots {
     required this.backgroundSvgTint,
     required this.backgroundGradientBottom,
     required this.backgroundGradientFadeEnd,
+    required this.expenseModal,
+    required this.fallbackSansFontFamily,
+    required this.monoFontFamily,
+    required this.fallbackMonoFontFamily,
     this.flashcardPresets = const <String, FlashcardPresetConfig>{},
   });
 
@@ -116,6 +175,48 @@ class ThemeSlots {
       return Color(int.parse(clean, radix: 16));
     }
     return const Color(0xFF000000);
+  }
+
+  static ExpenseModalConfig _parseExpenseModal(
+    Map<String, dynamic> raw, {
+    required Color fallbackCanvas,
+    required Color fallbackSurface,
+    required Color fallbackBorder,
+    required Color fallbackTextPrimary,
+    required Color fallbackTextSecondary,
+  }) {
+    return ExpenseModalConfig(
+      titleText: raw['title_text']?.toString() ?? 'NEW ENTRY',
+      backgroundColor: raw['background_color'] != null
+          ? _parseHex(raw['background_color'].toString())
+          : fallbackSurface,
+      borderColor: raw['border_color'] != null
+          ? _parseHex(raw['border_color'].toString())
+          : fallbackBorder,
+      borderWidth:
+          double.tryParse(raw['border_width']?.toString() ?? '') ?? 1.2,
+      borderRadius:
+          double.tryParse(raw['border_radius']?.toString() ?? '') ?? 20.0,
+      handleColor: raw['handle_color'] != null
+          ? _parseHex(raw['handle_color'].toString())
+          : fallbackBorder,
+      titleColor: raw['title_color'] != null
+          ? _parseHex(raw['title_color'].toString())
+          : fallbackTextPrimary,
+      backdropColor: raw['backdrop_color'] != null
+          ? _parseHex(raw['backdrop_color'].toString())
+          : fallbackCanvas.withAlpha(150),
+      backdropBlurSigma:
+          double.tryParse(raw['backdrop_blur_sigma']?.toString() ?? '') ?? 12.0,
+      inputBorderColor: raw['input_border_color'] != null
+          ? _parseHex(raw['input_border_color'].toString())
+          : fallbackTextSecondary,
+      inputFocusedBorderColor: raw['input_focused_border_color'] != null
+          ? _parseHex(raw['input_focused_border_color'].toString())
+          : fallbackTextPrimary,
+      inputBorderRadius:
+          double.tryParse(raw['input_border_radius']?.toString() ?? '') ?? 14.0,
+    );
   }
 
   static Map<String, FlashcardPresetConfig> _parseFlashcardPresets(
@@ -175,21 +276,30 @@ class ThemeSlots {
         <String, dynamic>{};
     final bg =
         (map['background'] as Map<String, dynamic>?) ?? <String, dynamic>{};
+    final rawExpenseModal =
+        (map['expense_modal'] as Map<String, dynamic>?) ?? <String, dynamic>{};
     final rawPresets = (map['flashcard_presets'] as Map<String, dynamic>?) ??
         <String, dynamic>{};
-
-    final resolvedFont =
-        (typo['font_family'] ?? s['font_family'])?.toString() ?? 'sans-serif';
-
+    final canvasBase = _parseHex(s['canvas_base'].toString());
+    final surfacePrimary = _parseHex(s['surface_primary'].toString());
     final surfaceElevated = _parseHex(s['surface_elevated'].toString());
+    final borderHairline = _parseHex(s['border_hairline'].toString());
     final textPrimary = _parseHex(s['text_primary'].toString());
     final textSecondary = _parseHex(s['text_secondary'].toString());
 
+    final resolvedFont =
+        (typo['font_family'] ?? s['font_family'])?.toString() ?? 'Nunito';
+    final fallbackSansFont =
+        typo['fallback_sans_font_family']?.toString() ?? 'sans-serif';
+    final monoFont = typo['mono_font_family']?.toString() ?? 'Inconsolata';
+    final fallbackMonoFont =
+        typo['fallback_mono_font_family']?.toString() ?? 'monospace';
+
     return ThemeSlots(
-      canvasBase: _parseHex(s['canvas_base'].toString()),
-      surfacePrimary: _parseHex(s['surface_primary'].toString()),
+      canvasBase: canvasBase,
+      surfacePrimary: surfacePrimary,
       surfaceElevated: surfaceElevated,
-      borderHairline: _parseHex(s['border_hairline'].toString()),
+      borderHairline: borderHairline,
       textPrimary: textPrimary,
       textSecondary: textSecondary,
       textMuted: _parseHex(s['text_muted'].toString()),
@@ -201,7 +311,6 @@ class ThemeSlots {
       canvasStroke: _parseHex(s['canvas_stroke'].toString()),
       indicatorPositive: _parseHex(s['indicator_positive'].toString()),
       indicatorNegative: _parseHex(s['indicator_negative'].toString()),
-      fontFamily: resolvedFont,
       authBackgroundSvgPath: authBg['svg_asset_path']?.toString() ?? '',
       authBackgroundOpacity:
           double.tryParse(authBg['svg_opacity']?.toString() ?? '') ?? 0.9,
@@ -214,6 +323,18 @@ class ThemeSlots {
           _parseHex(bg['gradient_bottom_color']?.toString() ?? '#FF000000'),
       backgroundGradientFadeEnd:
           double.tryParse(bg['gradient_fade_end']?.toString() ?? '') ?? 0.5,
+      fontFamily: resolvedFont,
+      fallbackSansFontFamily: fallbackSansFont,
+      monoFontFamily: monoFont,
+      fallbackMonoFontFamily: fallbackMonoFont,
+      expenseModal: _parseExpenseModal(
+        rawExpenseModal,
+        fallbackCanvas: canvasBase,
+        fallbackSurface: surfacePrimary,
+        fallbackBorder: borderHairline,
+        fallbackTextPrimary: textPrimary,
+        fallbackTextSecondary: textSecondary,
+      ),
       flashcardPresets: _parseFlashcardPresets(
         rawPresets,
         fallbackBg: surfaceElevated,
