@@ -1,0 +1,31 @@
+name: Build and Deploy Flutter PWA
+
+on:
+  push:
+    branches: [ main ]
+
+jobs:
+  deploy-pwa:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Fetch dependencies
+        run: flutter pub get
+
+      - name: Build release PWA
+        run: flutter build web --release --pwa-strategy=offline-first
+
+      - name: Deploy build/web to Vercel
+        uses: amondnet/vercel-action@v25
+        with:
+          vercel-token: ${{ secrets.VERCEL_TOKEN }}
+          vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
+          vercel-project-id: ${{ secrets.VERCEL_PROJECT_ID }}
+          working-directory: ./build/web
+          vercel-args: '--prod'
