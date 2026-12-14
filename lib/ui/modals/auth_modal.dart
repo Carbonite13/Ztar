@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:ztar/core/debug/debug_config.dart';
@@ -9,16 +10,19 @@ import 'package:ztar/ui/widgets/pill_button.dart';
 
 /// Minimalist authentication view wired to native OS Credential Manager.
 /// Renders full-screen with a bottom-aligned animated SVG background on initial
-/// entry, or as a blurred overlay modal when switching users from the dashboard.
+/// entry (with a `Continue Offline` skip option), or as a blurred overlay modal
+/// when logging in or switching users from the dashboard.
 class AuthModal extends StatefulWidget {
   final ThemeSlots theme;
   final Future<bool> Function(String username, String passcode) onSubmit;
+  final Future<void> Function()? onContinueOffline;
   final bool isOverlay;
 
   const AuthModal({
     super.key,
     required this.theme,
     required this.onSubmit,
+    this.onContinueOffline,
     this.isOverlay = false,
   });
 
@@ -133,6 +137,16 @@ class _AuthModalState extends State<AuthModal> {
     }
   }
 
+  Future<void> _handleContinueOffline() async {
+    if (_submitting || widget.onContinueOffline == null) return;
+    setState(() => _submitting = true);
+    try {
+      await widget.onContinueOffline!();
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
   @override
   void dispose() {
     _usernameController.dispose();
@@ -161,7 +175,7 @@ class _AuthModalState extends State<AuthModal> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                widget.isOverlay ? 'SWITCH ACCOUNT' : 'LEDGER',
+                widget.isOverlay ? 'SIGN IN / SYNC' : 'LEDGER',
                 style: TextStyle(
                   color: t.textPrimary,
                   fontSize: widget.isOverlay ? 14 : 20,
@@ -201,6 +215,15 @@ class _AuthModalState extends State<AuthModal> {
                 theme: t,
                 onTap: _handleEnter,
               ),
+              if (!widget.isOverlay && widget.onContinueOffline != null) ...[
+                const SizedBox(height: 10),
+                PillButton(
+                  label: 'CONTINUE OFFLINE',
+                  isPrimaryCta: false,
+                  theme: t,
+                  onTap: () => unawaited(_handleContinueOffline()),
+                ),
+              ],
             ],
           ),
         ),

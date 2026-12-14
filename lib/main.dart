@@ -6,7 +6,7 @@ import 'package:ztar/core/errors/domain_error.dart';
 import 'package:ztar/core/theme/theme_loader.dart';
 import 'package:ztar/core/theme/theme_slots.dart';
 import 'package:ztar/data/cache/credential_store.dart';
-import 'package:ztar/data/cache/local_cache.dart';
+import 'package:ztar/data/db/local_database.dart';
 import 'package:ztar/data/network/api_client.dart';
 import 'package:ztar/logic/app_controller.dart';
 import 'package:ztar/ui/app_shell.dart';
@@ -41,12 +41,12 @@ Future<void> main() async {
 
   final apiClient = ApiClient();
   final credentialStore = CredentialStore();
-  final localCache = LocalCache();
+  final localDatabase = LocalDatabase();
 
   final appController = AppController(
     api: apiClient,
     credentials: credentialStore,
-    cache: localCache,
+    db: localDatabase,
   );
 
   await appController.initialize();

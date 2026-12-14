@@ -1,31 +1,52 @@
+// ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
+import 'dart:async';
+import 'dart:html' as html;
+import 'dart:math';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:ztar/core/errors/domain_error.dart';
 import 'package:ztar/data/cache/credential_store.dart';
-import 'package:ztar/data/cache/local_cache.dart';
+import 'package:ztar/data/db/local_database.dart';
 import 'package:ztar/data/models/ledger_entry.dart';
 import 'package:ztar/data/models/note_entry.dart';
 import 'package:ztar/data/network/api_client.dart';
+import 'package:ztar/logic/sync_engine.dart';
 import 'package:ztar/ui/widgets/error_flashcard.dart';
 
-class AppController extends ChangeNotifier {
+class AppController extends ChangeNotifier with WidgetsBindingObserver {
   final ApiClient api;
   final CredentialStore credentials;
-  final LocalCache cache;
+  final LocalDatabase db;
+  late final SyncEngine _syncEngine;
+
+  StreamSubscription<html.Event>? _onlineSub;
+  final Random _rng = Random();
 
   AppController({
     required this.api,
     required this.credentials,
-    required this.cache,
-  });
+    required this.db,
+  }) {
+    _syncEngine = SyncEngine(db: db, api: api);
+    WidgetsBinding.instance.addObserver(this);
+    if (kIsWeb) {
+      _onlineSub = html.window.onOnline.listen((_) {
+        unawaited(syncIfNeeded(manual: false));
+      });
+    }
+  }
 
   bool isBootstrapping = true;
   bool isSyncing = false;
+  bool hasPendingSync = false;
   UserSession? session;
 
   List<LedgerEntry> transactions = <LedgerEntry>[];
   List<NoteEntry> notes = <NoteEntry>[];
 
   bool get isAuthenticated => session != null;
+  bool get isOfflineGuest => session?.isOfflineOnly ?? false;
+  bool get isNetworkAvailable => _syncEngine.isNetworkAvailable;
 
   double get totalIncome => transactions
       .where((e) => e.isIncome)
@@ -37,26 +58,44 @@ class AppController extends ChangeNotifier {
 
   double get netBalance => totalIncome - totalExpense;
 
+  String _generateLocalId(String prefix) {
+    final ts = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+    final salt = _rng.nextInt(1 << 24).toRadixString(36);
+    return '${prefix}_${ts}_$salt';
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(syncIfNeeded(manual: false));
+    }
+  }
+
   Future<void> initialize() async {
     isBootstrapping = true;
     notifyListeners();
 
     try {
+      await db.init();
       final restored = await credentials.restoreSession();
       if (restored != null) {
         session = restored;
-        api.setUserToken(restored.apiToken);
-        await _hydrateFromCache(restored.userId);
+        api.setUserToken(restored.isOfflineOnly ? null : restored.apiToken);
+        await _reloadFromSqlite(restored.userId);
         isBootstrapping = false;
         notifyListeners();
-        await syncDashboard(silent: true);
+
+        // Automatically sync on app launch if authenticated and online
+        if (!restored.isOfflineOnly) {
+          unawaited(syncNow(manual: false));
+        }
         return;
       }
     } catch (e) {
       presentDomainError(
         e,
         fallbackDomain: ErrorDomain.storage,
-        genericMessage: 'Could not restore previous session.',
+        genericMessage: 'Could not initialize local database.',
       );
     } finally {
       if (isBootstrapping) {
@@ -66,8 +105,33 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  /// Authenticates user credentials, displays login OK or domain error
-  /// flashcard, and returns `true` when sign-in succeeds.
+  /// Skips authentication and opens the dashboard backed purely by local SQLite3.
+  Future<void> continueOffline() async {
+    try {
+      await db.init();
+      final offlineSession = UserSession.offline();
+      await credentials.saveSession(offlineSession);
+      api.setUserToken(null);
+      session = offlineSession;
+
+      await _reloadFromSqlite(offlineSession.userId);
+      notifyListeners();
+
+      ErrorFlashcard.info(
+        'Using local SQLite storage. Sign in anytime to sync.',
+        title: 'OFFLINE MODE',
+      );
+    } catch (e, st) {
+      debugPrint('continueOffline failed: $e\n$st');
+      presentDomainError(
+        DomainException.storage('Offline DB error: $e'),
+        fallbackDomain: ErrorDomain.storage,
+      );
+    }
+  }
+
+  /// Authenticates user credentials, migrates any local offline SQLite records
+  /// to the account, and triggers an immediate sync.
   Future<bool> authenticate(String username, String passcode) async {
     final cleanUser = username.trim();
     final cleanPass = passcode.trim();
@@ -100,25 +164,31 @@ class AppController extends ChangeNotifier {
         );
       }
 
+      await db.init();
+      final migratedCount = await db.claimOfflineRecords(userId);
+
       final nextSession = UserSession(
         userId: userId,
         username: resolvedName,
         apiToken: apiToken,
+        isOfflineOnly: false,
       );
 
       await credentials.saveSession(nextSession);
       session = nextSession;
       api.setUserToken(apiToken);
 
-      await _hydrateFromCache(userId);
+      await _reloadFromSqlite(userId);
       notifyListeners();
 
       ErrorFlashcard.success(
-        'Signed in as ${nextSession.username}.',
+        migratedCount > 0
+            ? 'Signed in as ${nextSession.username}. Syncing $migratedCount offline item(s)...'
+            : 'Signed in as ${nextSession.username}.',
         title: 'LOGIN OK',
       );
 
-      await syncDashboard(silent: true);
+      unawaited(syncNow(manual: false));
       return true;
     } catch (e) {
       presentDomainError(
@@ -133,46 +203,82 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> syncDashboard({bool silent = false}) async {
+  /// Checks whether local SQLite has unsynced mutations and runs background sync
+  /// if network is available.
+  Future<void> syncIfNeeded({bool manual = false}) async {
+    final activeSession = session;
+    if (activeSession == null || activeSession.isOfflineOnly) return;
+
+    final unsynced = await db.hasUnsyncedChanges(activeSession.userId);
+    hasPendingSync = unsynced;
+    notifyListeners();
+
+    if (!unsynced && !manual) return;
+    if (!_syncEngine.isNetworkAvailable) return;
+
+    await syncNow(manual: manual);
+  }
+
+  /// Runs a full push + pull sync against the server when online.
+  Future<void> syncNow({bool manual = true}) async {
     final activeSession = session;
     if (activeSession == null) return;
+
+    if (activeSession.isOfflineOnly) {
+      if (manual) {
+        ErrorFlashcard.warning(
+          'Sign in via the settings icon to sync local records.',
+          title: 'OFFLINE ACCOUNT',
+        );
+      }
+      return;
+    }
+
+    if (!_syncEngine.isNetworkAvailable) {
+      hasPendingSync = await db.hasUnsyncedChanges(activeSession.userId);
+      notifyListeners();
+      if (manual) {
+        ErrorFlashcard.warning(
+          'No network connection. Changes remain queued in SQLite.',
+          title: 'OFFLINE',
+        );
+      }
+      return;
+    }
 
     isSyncing = true;
     notifyListeners();
 
     try {
-      final data = await api.fetchDashboard();
-      final rawTx = data['transactions'];
-      final rawNotes = data['notes'];
+      final result = await _syncEngine.sync(
+        userId: activeSession.userId,
+        isAuthenticatedServerSession: true,
+        pullRemote: true,
+      );
 
-      transactions = rawTx is List
-          ? rawTx.whereType<JsonMap>().map(LedgerEntry.fromJson).toList()
-          : <LedgerEntry>[];
-      notes = rawNotes is List
-          ? rawNotes.whereType<JsonMap>().map(NoteEntry.fromJson).toList()
-          : <NoteEntry>[];
+      await _reloadFromSqlite(activeSession.userId);
 
-      await _persistCurrentSnapshot(activeSession.userId);
-    } on DomainException catch (e) {
-      if (e.domain == ErrorDomain.auth) {
+      if (result.outcome == SyncOutcome.authExpired) {
         await _forceSignOutExpiredSession();
-        presentDomainError(e);
-      } else if (!silent) {
-        if (transactions.isNotEmpty || notes.isNotEmpty) {
-          ErrorFlashcard.warning(
-            'Offline — displaying cached records.',
-            title: 'SYNC PAUSED',
-          );
-        } else {
-          presentDomainError(e);
+        if (result.error != null) {
+          presentDomainError(result.error!);
         }
+        return;
       }
-    } catch (e) {
-      if (!silent) {
-        presentDomainError(
-          e,
-          fallbackDomain: ErrorDomain.network,
-          genericMessage: 'Failed to sync dashboard.',
+
+      if (result.outcome == SyncOutcome.failed && result.error != null) {
+        if (manual) {
+          presentDomainError(result.error!);
+        }
+        return;
+      }
+
+      if (manual && result.outcome == SyncOutcome.synced) {
+        ErrorFlashcard.success(
+          result.pushedCount > 0
+              ? 'Synced ${result.pushedCount} local change(s).'
+              : 'All records up to date.',
+          title: 'SYNCED',
         );
       }
     } finally {
@@ -181,6 +287,7 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  // Local-First Ledger Mutations + Background Sync Trigger
   Future<bool> addTransaction({
     required String type,
     required double amount,
@@ -203,39 +310,40 @@ class AppController extends ChangeNotifier {
       return false;
     }
 
-    isSyncing = true;
-    notifyListeners();
-
     try {
-      final createdMap = await api.createTransaction({
-        'type': type,
-        'amount': amount,
-        'category': category.trim(),
-        if (description != null && description.trim().isNotEmpty)
-          'description': description.trim(),
-      });
+      final localEntry = LedgerEntry(
+        id: _generateLocalId('tx'),
+        type: type,
+        amount: amount,
+        category: category.trim(),
+        description: (description != null && description.trim().isNotEmpty)
+            ? description.trim()
+            : null,
+        createdAt: DateTime.now(),
+        syncStatus: SyncStatus.pendingCreate,
+      );
 
-      final created = LedgerEntry.fromJson(createdMap);
-      transactions = <LedgerEntry>[created, ...transactions];
-      await _persistCurrentSnapshot(activeSession.userId);
-      ErrorFlashcard.success('Transaction added.', title: 'LEDGER');
+      await db.upsertTransaction(
+        localEntry,
+        userId: activeSession.userId,
+        syncStatus: SyncStatus.pendingCreate,
+      );
+
+      await _reloadFromSqlite(activeSession.userId);
+      notifyListeners();
+
+      ErrorFlashcard.success('Transaction saved.', title: 'LEDGER');
+
+      // Async background sync check
+      unawaited(syncIfNeeded(manual: false));
       return true;
-    } on DomainException catch (e) {
-      if (e.domain == ErrorDomain.auth) {
-        await _forceSignOutExpiredSession();
-      }
-      presentDomainError(e);
-      return false;
     } catch (e) {
       presentDomainError(
         e,
         fallbackDomain: ErrorDomain.ledger,
-        genericMessage: 'Could not save ledger entry.',
+        genericMessage: 'Could not save ledger entry to local database.',
       );
       return false;
-    } finally {
-      isSyncing = false;
-      notifyListeners();
     }
   }
 
@@ -243,24 +351,16 @@ class AppController extends ChangeNotifier {
     final activeSession = session;
     if (activeSession == null) return;
 
-    final previous = List<LedgerEntry>.from(transactions);
-    transactions = transactions.where((e) => e.id != id).toList();
-    notifyListeners();
-
     try {
-      await api.deleteTransaction(id);
-      await _persistCurrentSnapshot(activeSession.userId);
+      await db.markTransactionDeleted(id);
+      await _reloadFromSqlite(activeSession.userId);
+      notifyListeners();
+
       ErrorFlashcard.info('Entry deleted.', title: 'LEDGER');
-    } on DomainException catch (e) {
-      transactions = previous;
-      notifyListeners();
-      if (e.domain == ErrorDomain.auth) {
-        await _forceSignOutExpiredSession();
-      }
-      presentDomainError(e);
+
+      // Async background sync check
+      unawaited(syncIfNeeded(manual: false));
     } catch (e) {
-      transactions = previous;
-      notifyListeners();
       presentDomainError(
         e,
         fallbackDomain: ErrorDomain.ledger,
@@ -269,6 +369,7 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  // Local-First Notes Mutations + Background Sync Trigger
   Future<bool> addNote({
     required String title,
     required String content,
@@ -283,36 +384,37 @@ class AppController extends ChangeNotifier {
       return false;
     }
 
-    isSyncing = true;
-    notifyListeners();
-
     try {
-      final createdMap = await api.createNote({
-        'title': title.trim(),
-        'content': content.trim(),
-      });
+      final localNote = NoteEntry(
+        id: _generateLocalId('note'),
+        title: title.trim(),
+        content: content.trim(),
+        pinned: false,
+        updatedAt: DateTime.now(),
+        syncStatus: SyncStatus.pendingCreate,
+      );
 
-      final created = NoteEntry.fromJson(createdMap);
-      notes = <NoteEntry>[created, ...notes];
-      await _persistCurrentSnapshot(activeSession.userId);
+      await db.upsertNote(
+        localNote,
+        userId: activeSession.userId,
+        syncStatus: SyncStatus.pendingCreate,
+      );
+
+      await _reloadFromSqlite(activeSession.userId);
+      notifyListeners();
+
       ErrorFlashcard.success('Note saved.', title: 'NOTES');
+
+      // Async background sync check
+      unawaited(syncIfNeeded(manual: false));
       return true;
-    } on DomainException catch (e) {
-      if (e.domain == ErrorDomain.auth) {
-        await _forceSignOutExpiredSession();
-      }
-      presentDomainError(e);
-      return false;
     } catch (e) {
       presentDomainError(
         e,
         fallbackDomain: ErrorDomain.notes,
-        genericMessage: 'Could not save note.',
+        genericMessage: 'Could not save note to local database.',
       );
       return false;
-    } finally {
-      isSyncing = false;
-      notifyListeners();
     }
   }
 
@@ -320,24 +422,14 @@ class AppController extends ChangeNotifier {
     final activeSession = session;
     if (activeSession == null) return;
 
-    final previous = List<NoteEntry>.from(notes);
-    notes =
-        notes.map((n) => n.id == id ? n.copyWith(pinned: pinned) : n).toList();
-    notifyListeners();
-
     try {
-      await api.updateNotePin(id, pinned);
-      await _persistCurrentSnapshot(activeSession.userId);
-    } on DomainException catch (e) {
-      notes = previous;
+      await db.updateNotePinLocal(id, pinned);
+      await _reloadFromSqlite(activeSession.userId);
       notifyListeners();
-      if (e.domain == ErrorDomain.auth) {
-        await _forceSignOutExpiredSession();
-      }
-      presentDomainError(e);
+
+      // Async background sync check
+      unawaited(syncIfNeeded(manual: false));
     } catch (e) {
-      notes = previous;
-      notifyListeners();
       presentDomainError(
         e,
         fallbackDomain: ErrorDomain.notes,
@@ -350,24 +442,16 @@ class AppController extends ChangeNotifier {
     final activeSession = session;
     if (activeSession == null) return;
 
-    final previous = List<NoteEntry>.from(notes);
-    notes = notes.where((n) => n.id != id).toList();
-    notifyListeners();
-
     try {
-      await api.deleteNote(id);
-      await _persistCurrentSnapshot(activeSession.userId);
+      await db.markNoteDeleted(id);
+      await _reloadFromSqlite(activeSession.userId);
+      notifyListeners();
+
       ErrorFlashcard.info('Note deleted.', title: 'NOTES');
-    } on DomainException catch (e) {
-      notes = previous;
-      notifyListeners();
-      if (e.domain == ErrorDomain.auth) {
-        await _forceSignOutExpiredSession();
-      }
-      presentDomainError(e);
+
+      // Async background sync check
+      unawaited(syncIfNeeded(manual: false));
     } catch (e) {
-      notes = previous;
-      notifyListeners();
       presentDomainError(
         e,
         fallbackDomain: ErrorDomain.notes,
@@ -376,34 +460,10 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> _hydrateFromCache(String userId) async {
-    try {
-      final snapshot = await cache.readDashboardSnapshot(userId);
-      if (snapshot == null) return;
-
-      final cachedTx = snapshot['transactions'];
-      final cachedNotes = snapshot['notes'];
-      transactions = cachedTx is List
-          ? cachedTx.whereType<JsonMap>().map(LedgerEntry.fromJson).toList()
-          : <LedgerEntry>[];
-      notes = cachedNotes is List
-          ? cachedNotes.whereType<JsonMap>().map(NoteEntry.fromJson).toList()
-          : <NoteEntry>[];
-    } catch (_) {
-      transactions = <LedgerEntry>[];
-      notes = <NoteEntry>[];
-    }
-  }
-
-  Future<void> _persistCurrentSnapshot(String userId) async {
-    try {
-      await cache.writeDashboardSnapshot(userId, <String, dynamic>{
-        'transactions': transactions.map((e) => e.toJson()).toList(),
-        'notes': notes.map((e) => e.toJson()).toList(),
-      });
-    } catch (_) {
-      // Non-fatal cache write failure; memory state remains consistent
-    }
+  Future<void> _reloadFromSqlite(String userId) async {
+    transactions = await db.getActiveTransactions(userId);
+    notes = await db.getActiveNotes(userId);
+    hasPendingSync = await db.hasUnsyncedChanges(userId);
   }
 
   Future<void> _forceSignOutExpiredSession() async {
@@ -412,6 +472,14 @@ class AppController extends ChangeNotifier {
     session = null;
     transactions = <LedgerEntry>[];
     notes = <NoteEntry>[];
+    hasPendingSync = false;
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_onlineSub?.cancel() ?? Future<void>.value());
+    super.dispose();
   }
 }

@@ -1,10 +1,11 @@
-/// Typed note model used across [AppController] and [NotesPanel].
+/// Typed note model with SQLite3 sync state metadata.
 class NoteEntry {
   final String id;
   final String title;
   final String content;
   final bool pinned;
   final DateTime updatedAt;
+  final String syncStatus;
 
   const NoteEntry({
     required this.id,
@@ -12,9 +13,11 @@ class NoteEntry {
     required this.content,
     this.pinned = false,
     required this.updatedAt,
+    this.syncStatus = 'synced',
   });
 
   bool get isPinned => pinned;
+  bool get isSynced => syncStatus == 'synced';
   DateTime get createdAt => updatedAt;
 
   NoteEntry copyWith({
@@ -23,6 +26,7 @@ class NoteEntry {
     String? content,
     bool? pinned,
     DateTime? updatedAt,
+    String? syncStatus,
   }) {
     return NoteEntry(
       id: id ?? this.id,
@@ -30,6 +34,7 @@ class NoteEntry {
       content: content ?? this.content,
       pinned: pinned ?? this.pinned,
       updatedAt: updatedAt ?? this.updatedAt,
+      syncStatus: syncStatus ?? this.syncStatus,
     );
   }
 
@@ -37,7 +42,8 @@ class NoteEntry {
     final rawPinned = json['pinned'] ?? json['is_pinned'];
     final isPinned = rawPinned is bool
         ? rawPinned
-        : rawPinned?.toString().toLowerCase() == 'true';
+        : rawPinned?.toString().toLowerCase() == 'true' ||
+            rawPinned?.toString() == '1';
 
     final rawDate = (json['updated_at'] ??
             json['updatedAt'] ??
@@ -52,6 +58,27 @@ class NoteEntry {
       content: (json['content'] ?? json['body'] ?? '').toString(),
       pinned: isPinned,
       updatedAt: parsedDate ?? DateTime.now(),
+      syncStatus: (json['sync_status'] ?? 'synced').toString(),
+    );
+  }
+
+  factory NoteEntry.fromDbMap(Map<String, Object?> row) {
+    final rawPinned = row['pinned'];
+    final isPinned = rawPinned is int
+        ? rawPinned == 1
+        : rawPinned?.toString() == '1' ||
+            rawPinned?.toString().toLowerCase() == 'true';
+
+    final rawDate = row['updated_at']?.toString();
+    final parsedDate = rawDate != null ? DateTime.tryParse(rawDate) : null;
+
+    return NoteEntry(
+      id: (row['id'] ?? '').toString(),
+      title: (row['title'] ?? '').toString(),
+      content: (row['content'] ?? '').toString(),
+      pinned: isPinned,
+      updatedAt: parsedDate ?? DateTime.now(),
+      syncStatus: (row['sync_status'] ?? 'synced').toString(),
     );
   }
 

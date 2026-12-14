@@ -3,8 +3,8 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:ztar/core/config/app_config.dart';
 import 'package:ztar/core/theme/theme_slots.dart';
 
-/// Transparent header displaying net balance and proportional ledger bar
-/// directly over the stacked dashboard SVG background.
+/// Transparent header displaying net balance, proportional ledger bar,
+/// manual sync trigger, and account settings icon.
 class CanvasHeader extends StatelessWidget {
   final ThemeSlots theme;
   final String username;
@@ -12,6 +12,8 @@ class CanvasHeader extends StatelessWidget {
   final double totalIncome;
   final double totalExpense;
   final bool syncing;
+  final bool hasPendingSync;
+  final VoidCallback onManualSync;
   final VoidCallback onSwitchUser;
   final String settingsIconPath;
 
@@ -23,6 +25,8 @@ class CanvasHeader extends StatelessWidget {
     required this.totalIncome,
     required this.totalExpense,
     required this.syncing,
+    required this.hasPendingSync,
+    required this.onManualSync,
     required this.onSwitchUser,
     this.settingsIconPath = AppConfig.settingsIconPath,
   });
@@ -75,24 +79,73 @@ class CanvasHeader extends StatelessWidget {
                             letterSpacing: 1.4,
                           ),
                         ),
+                      ] else if (hasPendingSync) ...[
+                        const SizedBox(width: 10),
+                        Text(
+                          'UNSYNCED',
+                          style: TextStyle(
+                            color: theme.textMuted,
+                            fontSize: 9,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 1.4,
+                          ),
+                        ),
                       ],
                     ],
                   ),
-                  GestureDetector(
-                    onTap: onSwitchUser,
-                    behavior: HitTestBehavior.opaque,
-                    child: Padding(
-                      padding: const EdgeInsets.all(6),
-                      child: SvgPicture.asset(
-                        settingsIconPath,
-                        width: 18,
-                        height: 18,
-                        colorFilter: ColorFilter.mode(
-                          iconColor,
-                          BlendMode.srcIn,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      GestureDetector(
+                        onTap: onManualSync,
+                        behavior: HitTestBehavior.opaque,
+                        child: Padding(
+                          padding: const EdgeInsets.all(6),
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Icon(
+                                Icons.sync,
+                                size: 18,
+                                color: hasPendingSync
+                                    ? theme.textPrimary
+                                    : iconColor,
+                              ),
+                              if (hasPendingSync && !syncing)
+                                Positioned(
+                                  right: -1,
+                                  top: -1,
+                                  child: Container(
+                                    width: 6,
+                                    height: 6,
+                                    decoration: BoxDecoration(
+                                      color: theme.textPrimary,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
+                      const SizedBox(width: 6),
+                      GestureDetector(
+                        onTap: onSwitchUser,
+                        behavior: HitTestBehavior.opaque,
+                        child: Padding(
+                          padding: const EdgeInsets.all(6),
+                          child: SvgPicture.asset(
+                            settingsIconPath,
+                            width: 18,
+                            height: 18,
+                            colorFilter: ColorFilter.mode(
+                              iconColor,
+                              BlendMode.srcIn,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),

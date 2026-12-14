@@ -1,92 +1,140 @@
-import 'package:flutter/services.dart';
+// ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
+import 'dart:html' as html;
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:ztar/core/config/app_config.dart';
+import 'package:ztar/data/db/local_database.dart';
 
-/// Immutable representation of an authenticated user session.
 class UserSession {
   final String userId;
   final String username;
   final String apiToken;
+  final bool isOfflineOnly;
 
   const UserSession({
     required this.userId,
     required this.username,
     required this.apiToken,
+    this.isOfflineOnly = false,
   });
+
+  factory UserSession.offline() {
+    return const UserSession(
+      userId: LocalDatabase.offlineUserId,
+      username: 'OFFLINE',
+      apiToken: '',
+      isOfflineOnly: true,
+    );
+  }
 }
 
-/// Manages encrypted session persistence via WebCrypto (IndexedDB)
-/// and coordinates native OS Keychain / Google Password Manager autofill.
 class CredentialStore {
-  final FlutterSecureStorage _secureStorage;
+  static const String _keyOfflineMode = 'ledger_auth_offline_mode';
+
+  final FlutterSecureStorage _storage;
 
   CredentialStore({FlutterSecureStorage? storage})
-      : _secureStorage = storage ??
+      : _storage = storage ??
             const FlutterSecureStorage(
               webOptions: WebOptions(
                 dbName: 'ledger_secure_vault',
-                publicKey: 'ledger_webcrypto_key',
+                publicKey: 'ledger_vault_key',
               ),
             );
 
-  /// Persists the active session token in encrypted browser storage and
-  /// notifies the OS Credential Manager to save the username/passcode pair.
-  Future<void> saveSession(
-    UserSession session, {
-    bool commitToDeviceManager = true,
-  }) async {
-    await Future.wait([
-      _secureStorage.write(key: AppConfig.keyUserId, value: session.userId),
-      _secureStorage.write(key: AppConfig.keyUsername, value: session.username),
-      _secureStorage.write(key: AppConfig.keyApiToken, value: session.apiToken),
-    ]);
+  Future<void> saveSession(UserSession session) async {
+    if (session.isOfflineOnly) {
+      await saveOfflineMode();
+      return;
+    }
 
-    if (commitToDeviceManager) {
-      // Signals iOS Keychain / Google Password Manager to prompt "Save Password"
-      TextInput.finishAutofillContext(shouldSave: true);
+    if (kIsWeb) {
+      html.window.localStorage.remove(_keyOfflineMode);
+    }
+
+    try {
+      await _storage.delete(key: _keyOfflineMode);
+      await Future.wait(<Future<void>>[
+        _storage.write(key: AppConfig.keyApiToken, value: session.apiToken),
+        _storage.write(key: AppConfig.keyUsername, value: session.username),
+        _storage.write(key: AppConfig.keyUserId, value: session.userId),
+      ]);
+    } catch (_) {
+      await clearSession();
+      await Future.wait(<Future<void>>[
+        _storage.write(key: AppConfig.keyApiToken, value: session.apiToken),
+        _storage.write(key: AppConfig.keyUsername, value: session.username),
+        _storage.write(key: AppConfig.keyUserId, value: session.userId),
+      ]);
     }
   }
 
-  /// Restores the active session on PWA startup, or returns null if logged out.
-  Future<UserSession?> restoreSession() async {
+  Future<void> saveOfflineMode() async {
+    if (kIsWeb) {
+      html.window.localStorage[_keyOfflineMode] = 'true';
+    }
     try {
-      final values = await Future.wait([
-        _secureStorage.read(key: AppConfig.keyUserId),
-        _secureStorage.read(key: AppConfig.keyUsername),
-        _secureStorage.read(key: AppConfig.keyApiToken),
+      await _storage.write(key: _keyOfflineMode, value: 'true');
+    } catch (_) {
+      // Non-fatal on non-HTTPS LAN contexts; localStorage already persisted flag
+    }
+  }
+
+  Future<UserSession?> restoreSession() async {
+    if (kIsWeb && html.window.localStorage[_keyOfflineMode] == 'true') {
+      return UserSession.offline();
+    }
+
+    try {
+      final results = await Future.wait(<Future<String?>>[
+        _storage.read(key: AppConfig.keyApiToken),
+        _storage.read(key: AppConfig.keyUsername),
+        _storage.read(key: AppConfig.keyUserId),
+        _storage.read(key: _keyOfflineMode),
       ]);
 
-      final userId = values[0];
-      final username = values[1];
-      final apiToken = values[2];
+      final token = results[0];
+      final username = results[1];
+      final userId = results[2];
+      final offlineFlag = results[3];
 
-      if (userId == null ||
-          username == null ||
-          apiToken == null ||
-          apiToken.isEmpty) {
-        return null;
+      if (token != null &&
+          token.isNotEmpty &&
+          username != null &&
+          username.isNotEmpty &&
+          userId != null &&
+          userId.isNotEmpty) {
+        return UserSession(
+          userId: userId,
+          username: username,
+          apiToken: token,
+        );
       }
 
-      return UserSession(
-        userId: userId,
-        username: username,
-        apiToken: apiToken,
-      );
+      if (offlineFlag == 'true') {
+        return UserSession.offline();
+      }
+
+      return null;
     } catch (_) {
-      // Wipe corrupted WebCrypto entries and fall back to login
       await clearSession();
       return null;
     }
   }
 
-  /// Clears active session tokens when switching users without wiping
-  /// saved credentials from the OS Password Manager.
   Future<void> clearSession() async {
-    TextInput.finishAutofillContext(shouldSave: false);
-    await Future.wait([
-      _secureStorage.delete(key: AppConfig.keyUserId),
-      _secureStorage.delete(key: AppConfig.keyUsername),
-      _secureStorage.delete(key: AppConfig.keyApiToken),
-    ]);
+    if (kIsWeb) {
+      html.window.localStorage.remove(_keyOfflineMode);
+    }
+    try {
+      await Future.wait(<Future<void>>[
+        _storage.delete(key: AppConfig.keyApiToken),
+        _storage.delete(key: AppConfig.keyUsername),
+        _storage.delete(key: AppConfig.keyUserId),
+        _storage.delete(key: _keyOfflineMode),
+      ]);
+    } catch (_) {
+      // Ignore WebCrypto cleanup errors
+    }
   }
 }

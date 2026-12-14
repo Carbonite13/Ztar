@@ -1,4 +1,4 @@
-/// Typed ledger transaction model used across [AppController] and [LedgerPanel].
+/// Typed ledger transaction model with SQLite3 sync state metadata.
 class LedgerEntry {
   final String id;
   final String type; // 'income' | 'expense'
@@ -6,6 +6,7 @@ class LedgerEntry {
   final String category;
   final String? description;
   final DateTime createdAt;
+  final String syncStatus;
 
   const LedgerEntry({
     required this.id,
@@ -14,10 +15,12 @@ class LedgerEntry {
     required this.category,
     this.description,
     required this.createdAt,
+    this.syncStatus = 'synced',
   });
 
   bool get isIncome => type == 'income';
   bool get isExpense => type == 'expense';
+  bool get isSynced => syncStatus == 'synced';
 
   factory LedgerEntry.fromJson(Map<String, dynamic> json) {
     final rawAmount = json['amount'];
@@ -35,6 +38,27 @@ class LedgerEntry {
       category: (json['category'] ?? 'General').toString(),
       description: json['description']?.toString(),
       createdAt: parsedDate ?? DateTime.now(),
+      syncStatus: (json['sync_status'] ?? 'synced').toString(),
+    );
+  }
+
+  factory LedgerEntry.fromDbMap(Map<String, Object?> row) {
+    final rawAmount = row['amount'];
+    final parsedAmount = rawAmount is num
+        ? rawAmount.toDouble()
+        : double.tryParse(rawAmount?.toString() ?? '') ?? 0.0;
+
+    final rawDate = row['created_at']?.toString();
+    final parsedDate = rawDate != null ? DateTime.tryParse(rawDate) : null;
+
+    return LedgerEntry(
+      id: (row['id'] ?? '').toString(),
+      type: (row['type'] ?? 'expense').toString().toLowerCase(),
+      amount: parsedAmount,
+      category: (row['category'] ?? 'General').toString(),
+      description: row['description']?.toString(),
+      createdAt: parsedDate ?? DateTime.now(),
+      syncStatus: (row['sync_status'] ?? 'synced').toString(),
     );
   }
 
