@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:ztar/core/errors/domain_error.dart';
 import 'package:ztar/core/theme/theme_slots.dart';
@@ -110,7 +111,8 @@ class LedgerPanel extends StatelessWidget {
   }
 }
 
-/// Bottom sheet composer for adding a new income or expense entry.
+/// Bottom sheet composer for adding a new income or expense entry,
+/// styled from [ThemeSlots.expenseModal] with a full-screen blurred backdrop.
 class AddTransactionSheet extends StatefulWidget {
   final ThemeSlots theme;
   final Future<bool> Function({
@@ -125,6 +127,70 @@ class AddTransactionSheet extends StatefulWidget {
     required this.theme,
     required this.onSave,
   });
+
+  /// Presents the expense/income entry sheet over a blurred dashboard backdrop.
+  /// Tapping outside the modal container dismisses it cleanly.
+  static Future<void> showBlurredModal(
+    BuildContext context, {
+    required ThemeSlots theme,
+    required Future<bool> Function({
+      required String type,
+      required double amount,
+      required String category,
+      String? description,
+    }) onSave,
+  }) {
+    final modalCfg = theme.expenseModal;
+
+    return showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Dismiss expense entry modal',
+      barrierColor: modalCfg.backdropColor,
+      transitionDuration: const Duration(milliseconds: 220),
+      pageBuilder: (dialogContext, _, __) {
+        return BackdropFilter(
+          filter: ImageFilter.blur(
+            sigmaX: modalCfg.backdropBlurSigma,
+            sigmaY: modalCfg.backdropBlurSigma,
+          ),
+          child: SafeArea(
+            top: false,
+            child: Align(
+              alignment: Alignment.bottomCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 560),
+                child: Material(
+                  color: Colors.transparent,
+                  child: AddTransactionSheet(
+                    theme: theme,
+                    onSave: onSave,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+      transitionBuilder: (_, animation, __, child) {
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        );
+        return FadeTransition(
+          opacity: curved,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0, 0.16),
+              end: Offset.zero,
+            ).animate(curved),
+            child: child,
+          ),
+        );
+      },
+    );
+  }
 
   @override
   State<AddTransactionSheet> createState() => _AddTransactionSheetState();
@@ -186,74 +252,126 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
     super.dispose();
   }
 
+  InputDecoration _modalInputDecoration(
+    ExpenseModalConfig cfg,
+    String hintText,
+  ) {
+    final radius = BorderRadius.all(Radius.circular(cfg.inputBorderRadius));
+    return InputDecoration(
+      hintText: hintText,
+      border: OutlineInputBorder(
+        borderRadius: radius,
+        borderSide: BorderSide(color: cfg.inputBorderColor, width: 1.2),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: radius,
+        borderSide: BorderSide(color: cfg.inputBorderColor, width: 1.2),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: radius,
+        borderSide: BorderSide(color: cfg.inputFocusedBorderColor, width: 1.8),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = widget.theme;
+    final cfg = t.expenseModal;
 
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        20,
-        20,
-        MediaQuery.of(context).viewInsets.bottom + 24,
+    return Container(
+      decoration: BoxDecoration(
+        color: cfg.backgroundColor,
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(cfg.borderRadius),
+        ),
+        border: Border(
+          top: BorderSide(color: cfg.borderColor, width: cfg.borderWidth),
+          left: BorderSide(color: cfg.borderColor, width: cfg.borderWidth),
+          right: BorderSide(color: cfg.borderColor, width: cfg.borderWidth),
+        ),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              PillButton(
-                label: 'EXPENSE',
-                theme: t,
-                isActive: _type == 'expense',
-                onTap: () => setState(() => _type = 'expense'),
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          14,
+          20,
+          MediaQuery.of(context).viewInsets.bottom + 24,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 3,
+                decoration: BoxDecoration(
+                  color: cfg.handleColor,
+                  borderRadius: BorderRadius.circular(999),
+                ),
               ),
-              const SizedBox(width: 10),
-              PillButton(
-                label: 'INCOME',
-                theme: t,
-                isActive: _type == 'income',
-                onTap: () => setState(() => _type = 'income'),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              cfg.titleText.toUpperCase(),
+              style: TextStyle(
+                color: cfg.titleColor,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 2.0,
               ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _amountCtrl,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            cursorColor: t.textPrimary,
-            style: TextStyle(color: t.textPrimary, fontSize: 18),
-            decoration: const InputDecoration(
-              hintText: 'Amount',
             ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _categoryCtrl,
-            cursorColor: t.textPrimary,
-            style: TextStyle(color: t.textPrimary),
-            decoration: const InputDecoration(
-              hintText: 'Category',
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                PillButton(
+                  label: 'EXPENSE',
+                  theme: t,
+                  isActive: _type == 'expense',
+                  onTap: () => setState(() => _type = 'expense'),
+                ),
+                const SizedBox(width: 10),
+                PillButton(
+                  label: 'INCOME',
+                  theme: t,
+                  isActive: _type == 'income',
+                  onTap: () => setState(() => _type = 'income'),
+                ),
+              ],
             ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _descCtrl,
-            cursorColor: t.textPrimary,
-            style: TextStyle(color: t.textPrimary),
-            decoration: const InputDecoration(
-              hintText: 'Note (optional)',
+            const SizedBox(height: 16),
+            TextField(
+              controller: _amountCtrl,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              cursorColor: t.textPrimary,
+              style: TextStyle(color: t.textPrimary, fontSize: 18),
+              decoration: _modalInputDecoration(cfg, 'Amount'),
             ),
-          ),
-          const SizedBox(height: 20),
-          PillButton(
-            label: _saving ? 'SAVING...' : 'SAVE ENTRY',
-            isPrimaryCta: true,
-            theme: t,
-            onTap: _submit,
-          ),
-        ],
+            const SizedBox(height: 12),
+            TextField(
+              controller: _categoryCtrl,
+              cursorColor: t.textPrimary,
+              style: TextStyle(color: t.textPrimary),
+              decoration: _modalInputDecoration(cfg, 'Category'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _descCtrl,
+              cursorColor: t.textPrimary,
+              style: TextStyle(color: t.textPrimary),
+              decoration: _modalInputDecoration(cfg, 'Note (optional)'),
+            ),
+            const SizedBox(height: 20),
+            PillButton(
+              label: _saving ? 'SAVING...' : 'SAVE ENTRY',
+              isPrimaryCta: true,
+              theme: t,
+              onTap: _submit,
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -8,6 +8,7 @@ import 'package:ztar/ui/widgets/canvas_header.dart';
 import 'package:ztar/ui/widgets/dashboard_background.dart';
 import 'package:ztar/ui/widgets/ledger_panel.dart';
 import 'package:ztar/ui/widgets/notes_panel.dart';
+import 'package:ztar/ui/notes/note_editor_screen.dart';
 
 /// Root single-page container managing auth gating, layered background,
 /// swipeable hidden-tab sections, and context-aware `+` entry creation.
@@ -60,25 +61,24 @@ class _AppShellState extends State<AppShell>
     final t = widget.theme;
     final currentTab = _tabController.index;
 
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: t.surfacePrimary,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (_) {
-        if (currentTab == 0) {
-          return AddTransactionSheet(
-            theme: t,
-            onSave: widget.controller.addTransaction,
-          );
-        }
-        return AddNoteSheet(
+    if (currentTab == 0) {
+      unawaited(
+        AddTransactionSheet.showBlurredModal(
+          context,
           theme: t,
-          onSave: widget.controller.addNote,
-        );
-      },
+          onSave: widget.controller.addTransaction,
+        ),
+      );
+      return;
+    }
+
+    unawaited(
+      NoteEditorScreen.open(
+        context,
+        theme: t,
+        onCreateNote: widget.controller.addNote,
+        onUpdateNote: widget.controller.updateNote,
+      ),
     );
   }
 
@@ -226,6 +226,8 @@ class _DashboardComponentGroup extends StatelessWidget {
                                 key: const ValueKey<String>('notes_panel'),
                                 theme: theme,
                                 notes: controller.notes,
+                                onCreateNote: controller.addNote,
+                                onUpdateNote: controller.updateNote,
                                 onTogglePin: controller.togglePinNote,
                                 onDelete: controller.removeNote,
                               ),
