@@ -104,6 +104,42 @@ class LocalDatabase {
     return rows.map(LedgerEntry.fromDbMap).toList();
   }
 
+  /// Updates note title and content in SQLite3 while preserving `pending_create`
+  /// if the note has not yet synced to the server.
+  Future<void> updateNoteContentLocal({
+    required String id,
+    required String title,
+    required String content,
+  }) async {
+    final db = await database;
+    final existing = await db.query(
+      'notes',
+      columns: <String>['sync_status'],
+      where: 'id = ?',
+      whereArgs: <Object>[id],
+      limit: 1,
+    );
+
+    if (existing.isEmpty) return;
+
+    final currentStatus = existing.first['sync_status']?.toString();
+    final nextStatus = currentStatus == SyncStatus.pendingCreate
+        ? SyncStatus.pendingCreate
+        : SyncStatus.pendingUpdate;
+
+    await db.update(
+      'notes',
+      <String, Object?>{
+        'title': title,
+        'content': content,
+        'updated_at': DateTime.now().toIso8601String(),
+        'sync_status': nextStatus,
+      },
+      where: 'id = ?',
+      whereArgs: <Object>[id],
+    );
+  }
+
   /// Inserts or replaces a ledger entry in SQLite3 with [syncStatus].
   Future<void> upsertTransaction(
     LedgerEntry entry, {
