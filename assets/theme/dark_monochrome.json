@@ -1,0 +1,23 @@
+{
+    "meta": {
+        "name": "Dark Contrast Monochrome",
+        "version": "1.0"
+    },
+    "slots": {
+        "canvas_base": "#000000",
+        "surface_primary": "#121212",
+        "surface_elevated": "#1A1A1A",
+        "border_hairline": "#2A2A2A",
+        "text_primary": "#F5F5F5",
+        "text_secondary": "#9E9E9E",
+        "text_muted": "#616161",
+        "cta_fill": "#F5F5F5",
+        "cta_text": "#0A0A0A",
+        "pill_fill": "#1E1E1E",
+        "pill_active_fill": "#E0E0E0",
+        "pill_active_text": "#0A0A0A",
+        "canvas_stroke": "#222222",
+        "indicator_positive": "#E0E0E0",
+        "indicator_negative": "#757575"
+    }
+}
