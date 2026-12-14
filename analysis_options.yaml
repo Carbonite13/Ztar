@@ -1,0 +1,15 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  errors:
+    always_use_package_imports: error
+    avoid_relative_lib_imports: error
+
+linter:
+  rules:
+    - always_use_package_imports
+    - avoid_relative_lib_imports
+    - prefer_const_constructors
+    - prefer_const_declarations
+    - prefer_final_locals
+    - unawaited_futures
