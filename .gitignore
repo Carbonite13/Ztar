@@ -30,3 +30,4 @@ app.*.map.json
 
 # agents
 .agents
+local
