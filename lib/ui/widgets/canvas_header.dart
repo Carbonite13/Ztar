@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:ztar/core/config/app_config.dart';
 import 'package:ztar/core/theme/theme_slots.dart';
 
-/// Native Flutter canvas header displaying net balance and proportional ledger bar.
+/// Transparent header displaying net balance and proportional ledger bar
+/// directly over the stacked dashboard SVG background.
 class CanvasHeader extends StatelessWidget {
   final ThemeSlots theme;
   final String username;
@@ -10,6 +13,7 @@ class CanvasHeader extends StatelessWidget {
   final double totalExpense;
   final bool syncing;
   final VoidCallback onSwitchUser;
+  final String settingsIconPath;
 
   const CanvasHeader({
     super.key,
@@ -20,23 +24,23 @@ class CanvasHeader extends StatelessWidget {
     required this.totalExpense,
     required this.syncing,
     required this.onSwitchUser,
+    this.settingsIconPath = AppConfig.settingsIconPath,
   });
 
   @override
   Widget build(BuildContext context) {
     final totalVolume = totalIncome + totalExpense;
     final incomeRatio = totalVolume > 0 ? (totalIncome / totalVolume) : 0.5;
+    final iconColor = syncing ? theme.textPrimary : theme.textSecondary;
 
     return Container(
       decoration: BoxDecoration(
-        color: theme.surfacePrimary,
         border: Border(
           bottom: BorderSide(color: theme.borderHairline, width: 1),
         ),
       ),
       child: CustomPaint(
-        painter: _MonotonicGridPainter(
-          strokeColor: theme.canvasStroke,
+        painter: _ProportionalRatioPainter(
           positiveColor: theme.indicatorPositive,
           negativeColor: theme.indicatorNegative,
           incomeRatio: incomeRatio,
@@ -49,34 +53,43 @@ class CanvasHeader extends StatelessWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    username.toUpperCase(),
-                    style: TextStyle(
-                      color: theme.textSecondary,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 1.8,
-                    ),
+                  Row(
+                    children: [
+                      Text(
+                        username.toUpperCase(),
+                        style: TextStyle(
+                          color: theme.textSecondary,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 1.8,
+                        ),
+                      ),
+                      if (syncing) ...[
+                        const SizedBox(width: 10),
+                        Text(
+                          'SYNCING',
+                          style: TextStyle(
+                            color: theme.textMuted,
+                            fontSize: 9,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: 1.4,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                   GestureDetector(
                     onTap: onSwitchUser,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: theme.pillFill,
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: theme.borderHairline),
-                      ),
-                      child: Text(
-                        syncing ? 'SYNCING' : 'SWITCH',
-                        style: TextStyle(
-                          color: theme.textSecondary,
-                          fontSize: 10,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 1.2,
+                    behavior: HitTestBehavior.opaque,
+                    child: Padding(
+                      padding: const EdgeInsets.all(6),
+                      child: SvgPicture.asset(
+                        settingsIconPath,
+                        width: 18,
+                        height: 18,
+                        colorFilter: ColorFilter.mode(
+                          iconColor,
+                          BlendMode.srcIn,
                         ),
                       ),
                     ),
@@ -132,14 +145,12 @@ class CanvasHeader extends StatelessWidget {
   }
 }
 
-class _MonotonicGridPainter extends CustomPainter {
-  final Color strokeColor;
+class _ProportionalRatioPainter extends CustomPainter {
   final Color positiveColor;
   final Color negativeColor;
   final double incomeRatio;
 
-  const _MonotonicGridPainter({
-    required this.strokeColor,
+  const _ProportionalRatioPainter({
     required this.positiveColor,
     required this.negativeColor,
     required this.incomeRatio,
@@ -147,17 +158,6 @@ class _MonotonicGridPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final gridPaint = Paint()
-      ..color = strokeColor
-      ..strokeWidth = 1.0;
-
-    // Subtle geometric crosshair lines
-    const step = 32.0;
-    for (double x = step; x < size.width; x += step) {
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), gridPaint);
-    }
-
-    // Bottom proportional monochrome ratio bar (3px height)
     final barY = size.height - 3.0;
     final splitX = size.width * incomeRatio.clamp(0.0, 1.0);
 
@@ -172,8 +172,7 @@ class _MonotonicGridPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _MonotonicGridPainter oldDelegate) {
-    return oldDelegate.incomeRatio != incomeRatio ||
-        oldDelegate.strokeColor != strokeColor;
+  bool shouldRepaint(covariant _ProportionalRatioPainter oldDelegate) {
+    return oldDelegate.incomeRatio != incomeRatio;
   }
 }

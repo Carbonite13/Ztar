@@ -1,13 +1,15 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:ztar/core/errors/domain_error.dart';
 import 'package:ztar/core/theme/theme_slots.dart';
-import 'package:ztar/logic/app_controller.dart';
+import 'package:ztar/data/models/note_entry.dart';
 import 'package:ztar/ui/widgets/pill_button.dart';
 
-/// Monotonic note-keeping panel.
+/// Displays pinned and unpinned user notes in a monotonic card list.
 class NotesPanel extends StatelessWidget {
   final ThemeSlots theme;
   final List<NoteEntry> notes;
-  final Future<void> Function(NoteEntry note) onTogglePin;
+  final Future<void> Function(String id, bool pinned) onTogglePin;
   final Future<void> Function(String id) onDelete;
 
   const NotesPanel({
@@ -23,29 +25,37 @@ class NotesPanel extends StatelessWidget {
     if (notes.isEmpty) {
       return Center(
         child: Text(
-          'NO NOTES SAVED',
+          'NO NOTES YET',
           style: TextStyle(
             color: theme.textMuted,
-            fontSize: 12,
-            letterSpacing: 1.5,
+            fontSize: 11,
+            letterSpacing: 1.8,
           ),
         ),
       );
     }
 
+    final sortedNotes = List<NoteEntry>.of(notes)
+      ..sort((a, b) {
+        if (a.isPinned == b.isPinned) return 0;
+        return a.isPinned ? -1 : 1;
+      });
+
     return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 96),
-      itemCount: notes.length,
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 96),
+      itemCount: sortedNotes.length,
       separatorBuilder: (_, __) => const SizedBox(height: 10),
       itemBuilder: (context, index) {
-        final note = notes[index];
+        final note = sortedNotes[index];
+
         return Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: note.isPinned ? theme.surfaceElevated : theme.surfacePrimary,
+            color: theme.surfacePrimary,
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
               color: note.isPinned ? theme.textSecondary : theme.borderHairline,
+              width: 1,
             ),
           ),
           child: Column(
@@ -55,7 +65,7 @@ class NotesPanel extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      note.title,
+                      note.title.isEmpty ? 'UNTITLED' : note.title,
                       style: TextStyle(
                         color: theme.textPrimary,
                         fontSize: 14,
@@ -64,34 +74,47 @@ class NotesPanel extends StatelessWidget {
                     ),
                   ),
                   GestureDetector(
-                    onTap: () => onTogglePin(note),
-                    child: Icon(
-                      note.isPinned ? Icons.push_pin : Icons.push_pin_outlined,
-                      size: 16,
-                      color:
-                          note.isPinned ? theme.textPrimary : theme.textMuted,
+                    onTap: () =>
+                        unawaited(onTogglePin(note.id, !note.isPinned)),
+                    behavior: HitTestBehavior.opaque,
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Icon(
+                        note.isPinned
+                            ? Icons.push_pin
+                            : Icons.push_pin_outlined,
+                        size: 16,
+                        color:
+                            note.isPinned ? theme.textPrimary : theme.textMuted,
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 14),
+                  const SizedBox(width: 8),
                   GestureDetector(
-                    onTap: () => onDelete(note.id),
-                    child: Icon(
-                      Icons.close,
-                      size: 16,
-                      color: theme.textMuted,
+                    onTap: () => unawaited(onDelete(note.id)),
+                    behavior: HitTestBehavior.opaque,
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Icon(
+                        Icons.close,
+                        size: 16,
+                        color: theme.textMuted,
+                      ),
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
-              Text(
-                note.content,
-                style: TextStyle(
-                  color: theme.textSecondary,
-                  fontSize: 13,
-                  height: 1.4,
+              if (note.content.trim().isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  note.content,
+                  style: TextStyle(
+                    color: theme.textSecondary,
+                    fontSize: 13,
+                    height: 1.4,
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
         );
@@ -100,10 +123,10 @@ class NotesPanel extends StatelessWidget {
   }
 }
 
-/// Modal bottom sheet for creating a note.
+/// Bottom sheet composer for creating a new note.
 class AddNoteSheet extends StatefulWidget {
   final ThemeSlots theme;
-  final Future<void> Function({
+  final Future<bool> Function({
     required String title,
     required String content,
   }) onSave;
@@ -124,13 +147,36 @@ class _AddNoteSheetState extends State<AddNoteSheet> {
   bool _saving = false;
 
   Future<void> _submit() async {
+    if (_saving) return;
+
     final title = _titleCtrl.text.trim();
     final content = _contentCtrl.text.trim();
-    if (title.isEmpty || content.isEmpty || _saving) return;
+
+    if (title.isEmpty && content.isEmpty) {
+      presentDomainError(
+        DomainException.notes('Enter a title or note content before saving.'),
+      );
+      return;
+    }
 
     setState(() => _saving = true);
-    await widget.onSave(title: title, content: content);
-    if (mounted) Navigator.of(context).pop();
+    try {
+      final saved = await widget.onSave(
+        title: title,
+        content: content,
+      );
+      if (saved && mounted) {
+        Navigator.of(context).pop();
+      }
+    } catch (e) {
+      presentDomainError(
+        e,
+        fallbackDomain: ErrorDomain.notes,
+        genericMessage: 'Failed to save note.',
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   @override
@@ -143,6 +189,7 @@ class _AddNoteSheetState extends State<AddNoteSheet> {
   @override
   Widget build(BuildContext context) {
     final t = widget.theme;
+
     return Padding(
       padding: EdgeInsets.fromLTRB(
         20,
@@ -156,32 +203,20 @@ class _AddNoteSheetState extends State<AddNoteSheet> {
         children: [
           TextField(
             controller: _titleCtrl,
+            cursorColor: t.textPrimary,
             style: TextStyle(color: t.textPrimary, fontWeight: FontWeight.w600),
-            decoration: InputDecoration(
+            decoration: const InputDecoration(
               hintText: 'Title',
-              hintStyle: TextStyle(color: t.textMuted),
-              filled: true,
-              fillColor: t.surfaceElevated,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: BorderSide.none,
-              ),
             ),
           ),
           const SizedBox(height: 12),
           TextField(
             controller: _contentCtrl,
             maxLines: 4,
+            cursorColor: t.textPrimary,
             style: TextStyle(color: t.textPrimary),
-            decoration: InputDecoration(
+            decoration: const InputDecoration(
               hintText: 'Write note...',
-              hintStyle: TextStyle(color: t.textMuted),
-              filled: true,
-              fillColor: t.surfaceElevated,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: BorderSide.none,
-              ),
             ),
           ),
           const SizedBox(height: 20),
