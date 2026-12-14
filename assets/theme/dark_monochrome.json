@@ -3,6 +3,66 @@
         "name": "Dark Contrast Monochrome",
         "version": "1.0"
     },
+    "typography": {
+        "font_family": "monospace"
+    },
+    "auth_background": {
+        "svg_asset_path": "assets/common/mario-dollar-mono.svg",
+        "svg_opacity": 0.9
+    },
+    "background": {
+        "svg_asset_path": "assets/common/ztar-dashboard-bg-transparent-loop-y.svg",
+        "svg_opacity": 0.3,
+        "svg_tint": "#FFFFFF",
+        "gradient_bottom_color": "#FF000000",
+        "gradient_fade_end": 0.5
+    },
+    "flashcard_presets": {
+        "error": {
+            "default_title": "ERROR",
+            "background_color": "#181818",
+            "border_color": "#F5F5F5",
+            "border_width": 1.6,
+            "border_radius": 14.0,
+            "title_color": "#F5F5F5",
+            "text_color": "#E0E0E0",
+            "close_icon_color": "#F5F5F5",
+            "duration_ms": 5000
+        },
+        "success": {
+            "default_title": "DONE",
+            "background_color": "#121212",
+            "border_color": "#BDBDBD",
+            "border_width": 1.2,
+            "border_radius": 14.0,
+            "title_color": "#F5F5F5",
+            "text_color": "#BDBDBD",
+            "close_icon_color": "#9E9E9E",
+            "duration_ms": 3000
+        },
+        "warning": {
+            "default_title": "NOTICE",
+            "background_color": "#141414",
+            "border_color": "#8E8E8E",
+            "border_width": 1.4,
+            "border_radius": 14.0,
+            "title_color": "#E0E0E0",
+            "text_color": "#BDBDBD",
+            "close_icon_color": "#9E9E9E",
+            "duration_ms": 4500
+        },
+        "info": {
+            "default_title": "INFO",
+            "background_color": "#101010",
+            "border_color": "#383838",
+            "border_width": 1.0,
+            "border_radius": 14.0,
+            "title_color": "#9E9E9E",
+            "text_color": "#E0E0E0",
+            "close_icon_color": "#757575",
+            "duration_ms": 3500
+        }
+    },
     "slots": {
         "canvas_base": "#000000",
         "surface_primary": "#121212",
