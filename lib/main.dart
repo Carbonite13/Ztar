@@ -36,7 +36,11 @@ Future<void> main() async {
   );
 
   if (themeSlots.backgroundSvgPath.isNotEmpty) {
-    await vg.loadPicture(SvgAssetLoader(themeSlots.backgroundSvgPath), null);
+    try {
+      await vg.loadPicture(SvgAssetLoader(themeSlots.backgroundSvgPath), null);
+    } catch (e) {
+      debugPrint('SVG precache skipped $e');
+    }
   }
 
   final apiClient = ApiClient();

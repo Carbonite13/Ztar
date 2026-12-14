@@ -3,7 +3,7 @@
     "outputDirectory": "build/web",
     "headers": [
         {
-            "source": "/(flutter_service_worker.js|index.html|manifest.json)",
+            "source": "/(flutter_service_worker.js|flutter_bootstrap.js|index.html|manifest.json)",
             "headers": [
                 {
                     "key": "Cache-Control",
@@ -36,7 +36,7 @@
     ],
     "rewrites": [
         {
-            "source": "/(.*)",
+            "source": "/((?!.*\\.[a-zA-Z0-9]+$).*)",
             "destination": "/index.html"
         }
     ]
