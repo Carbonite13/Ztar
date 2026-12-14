@@ -1,22 +1,38 @@
 import 'package:flutter/material.dart';
 import 'package:ztar/core/theme/theme_slots.dart';
 import 'package:ztar/ui/widgets/pill_button.dart';
+import 'package:ztar/core/debug/debug_config.dart';
 
 /// Minimalist authentication overlay wired to native OS Credential Manager.
 class AuthModal extends StatefulWidget {
   final ThemeSlots theme;
   final Future<void> Function(String username, String passcode) onSubmit;
 
-  const AuthModal({super.key, required this.theme, required this.onSubmit});
+  const AuthModal({
+    super.key,
+    required this.theme,
+    required this.onSubmit,
+  });
 
   @override
   State<AuthModal> createState() => _AuthModalState();
 }
 
 class _AuthModalState extends State<AuthModal> {
-  final _usernameController = TextEditingController();
-  final _passcodeController = TextEditingController();
+  late final TextEditingController _usernameController;
+  late final TextEditingController _passcodeController;
   bool _submitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _usernameController = TextEditingController(
+      text: DebugConfig.shouldBypassAuth ? DebugConfig.devUsername : '',
+    );
+    _passcodeController = TextEditingController(
+      text: DebugConfig.shouldBypassAuth ? DebugConfig.devPasscode : '',
+    );
+  }
 
   Future<void> _handleEnter() async {
     final username = _usernameController.text.trim();
