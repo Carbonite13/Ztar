@@ -1,71 +1,16 @@
 import 'package:flutter/foundation.dart';
+import 'package:ztar/core/errors/domain_error.dart';
 import 'package:ztar/data/cache/credential_store.dart';
 import 'package:ztar/data/cache/local_cache.dart';
+import 'package:ztar/data/models/ledger_entry.dart';
+import 'package:ztar/data/models/note_entry.dart';
 import 'package:ztar/data/network/api_client.dart';
+import 'package:ztar/ui/widgets/error_flashcard.dart';
 
-/// Domain models for transactions and notes.
-class LedgerEntry {
-  final String id;
-  final String type; // 'income' or 'expense'
-  final double amount;
-  final String category;
-  final String description;
-
-  const LedgerEntry({
-    required this.id,
-    required this.type,
-    required this.amount,
-    required this.category,
-    required this.description,
-  });
-
-  factory LedgerEntry.fromJson(Map<String, dynamic> json) {
-    return LedgerEntry(
-      id: json['id'].toString(),
-      type: json['type'].toString(),
-      amount: double.tryParse(json['amount'].toString()) ?? 0.0,
-      category: json['category']?.toString() ?? 'General',
-      description: json['description']?.toString() ?? '',
-    );
-  }
-}
-
-class NoteEntry {
-  final String id;
-  final String title;
-  final String content;
-  final bool isPinned;
-
-  const NoteEntry({
-    required this.id,
-    required this.title,
-    required this.content,
-    required this.isPinned,
-  });
-
-  factory NoteEntry.fromJson(Map<String, dynamic> json) {
-    return NoteEntry(
-      id: json['id'].toString(),
-      title: json['title']?.toString() ?? '',
-      content: json['content']?.toString() ?? '',
-      isPinned: json['is_pinned'] == true,
-    );
-  }
-}
-
-/// Central workflow coordinator decoupling UI from network and storage layers.
 class AppController extends ChangeNotifier {
   final ApiClient api;
   final CredentialStore credentials;
   final LocalCache cache;
-
-  UserSession? _session;
-  bool _bootstrapping = true;
-  bool _syncing = false;
-  String? _statusMessage;
-
-  List<LedgerEntry> _transactions = const [];
-  List<NoteEntry> _notes = const [];
 
   AppController({
     required this.api,
@@ -73,163 +18,400 @@ class AppController extends ChangeNotifier {
     required this.cache,
   });
 
-  UserSession? get session => _session;
-  bool get isAuthenticated => _session != null;
-  bool get isBootstrapping => _bootstrapping;
-  bool get isSyncing => _syncing;
-  String? get statusMessage => _statusMessage;
+  bool isBootstrapping = true;
+  bool isSyncing = false;
+  UserSession? session;
 
-  List<LedgerEntry> get transactions => _transactions;
-  List<NoteEntry> get notes => _notes;
+  List<LedgerEntry> transactions = <LedgerEntry>[];
+  List<NoteEntry> notes = <NoteEntry>[];
 
-  double get totalIncome => _transactions
-      .where((e) => e.type == 'income')
-      .fold(0.0, (sum, e) => sum + e.amount);
+  bool get isAuthenticated => session != null;
 
-  double get totalExpense => _transactions
-      .where((e) => e.type == 'expense')
-      .fold(0.0, (sum, e) => sum + e.amount);
+  double get totalIncome => transactions
+      .where((e) => e.isIncome)
+      .fold<double>(0.0, (sum, e) => sum + e.amount);
+
+  double get totalExpense => transactions
+      .where((e) => e.isExpense)
+      .fold<double>(0.0, (sum, e) => sum + e.amount);
 
   double get netBalance => totalIncome - totalExpense;
 
-  /// Restores saved session on app launch and hydrates from cache before network sync.
   Future<void> initialize() async {
-    _bootstrapping = true;
-    notifyListeners();
-
-    final restored = await credentials.restoreSession();
-    if (restored != null) {
-      _session = restored;
-      api.setUserToken(restored.apiToken);
-
-      final cached = await cache.readDashboardSnapshot(restored.userId);
-      if (cached != null) {
-        _applyDashboardPayload(cached);
-      }
-      _bootstrapping = false;
-      notifyListeners();
-
-      await refreshDashboard();
-    } else {
-      _bootstrapping = false;
-      notifyListeners();
-    }
-  }
-
-  /// Authenticates or registers a user and stores credentials in the OS manager.
-  Future<void> authenticate(String username, String passcode) async {
-    _statusMessage = null;
+    isBootstrapping = true;
     notifyListeners();
 
     try {
-      final res = await api.enterAuth(username: username, passcode: passcode);
-      final session = UserSession(
-        userId: res['user_id'].toString(),
-        username: res['username'].toString(),
-        apiToken: res['api_token'].toString(),
+      final restored = await credentials.restoreSession();
+      if (restored != null) {
+        session = restored;
+        api.setUserToken(restored.apiToken);
+        await _hydrateFromCache(restored.userId);
+        isBootstrapping = false;
+        notifyListeners();
+        await syncDashboard(silent: true);
+        return;
+      }
+    } catch (e) {
+      presentDomainError(
+        e,
+        fallbackDomain: ErrorDomain.storage,
+        genericMessage: 'Could not restore previous session.',
+      );
+    } finally {
+      if (isBootstrapping) {
+        isBootstrapping = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Authenticates user credentials, displays login OK or domain error
+  /// flashcard, and returns `true` when sign-in succeeds.
+  Future<bool> authenticate(String username, String passcode) async {
+    final cleanUser = username.trim();
+    final cleanPass = passcode.trim();
+
+    if (cleanUser.isEmpty || cleanPass.isEmpty) {
+      presentDomainError(
+        DomainException.auth('Enter both username and passcode.'),
+      );
+      return false;
+    }
+
+    isSyncing = true;
+    notifyListeners();
+
+    try {
+      final response = await api.authenticate(
+        username: cleanUser,
+        passcode: cleanPass,
       );
 
-      _session = session;
-      api.setUserToken(session.apiToken);
-      await credentials.saveSession(session, commitToDeviceManager: true);
+      final userId = (response['user_id'] ?? response['id'])?.toString() ?? '';
+      final apiToken =
+          (response['api_token'] ?? response['token'])?.toString() ?? '';
+      final resolvedName = response['username']?.toString() ?? cleanUser;
+
+      if (userId.isEmpty || apiToken.isEmpty) {
+        throw DomainException.auth(
+          'Authentication response was incomplete.',
+          title: 'LOGIN FAILED',
+        );
+      }
+
+      final nextSession = UserSession(
+        userId: userId,
+        username: resolvedName,
+        apiToken: apiToken,
+      );
+
+      await credentials.saveSession(nextSession);
+      session = nextSession;
+      api.setUserToken(apiToken);
+
+      await _hydrateFromCache(userId);
       notifyListeners();
 
-      await refreshDashboard();
-    } on ApiException catch (e) {
-      _statusMessage =
-          e.statusCode == 401 ? 'Invalid passcode' : 'Connection error';
-      notifyListeners();
-    } catch (_) {
-      _statusMessage = 'Server unreachable';
+      ErrorFlashcard.success(
+        'Signed in as ${nextSession.username}.',
+        title: 'LOGIN OK',
+      );
+
+      await syncDashboard(silent: true);
+      return true;
+    } catch (e) {
+      presentDomainError(
+        e,
+        fallbackDomain: ErrorDomain.auth,
+        genericMessage: 'Unable to sign in. Please try again.',
+      );
+      return false;
+    } finally {
+      isSyncing = false;
       notifyListeners();
     }
   }
 
-  /// Pulls latest transactions and notes from the backend.
-  Future<void> refreshDashboard() async {
-    if (_session == null) return;
-    _syncing = true;
-    _statusMessage = null;
+  Future<void> syncDashboard({bool silent = false}) async {
+    final activeSession = session;
+    if (activeSession == null) return;
+
+    isSyncing = true;
     notifyListeners();
 
     try {
-      final payload = await api.fetchDashboard();
-      _applyDashboardPayload(payload);
-      await cache.saveDashboardSnapshot(_session!.userId, payload);
-    } catch (_) {
-      _statusMessage = 'Offline mode';
+      final data = await api.fetchDashboard();
+      final rawTx = data['transactions'];
+      final rawNotes = data['notes'];
+
+      transactions = rawTx is List
+          ? rawTx.whereType<JsonMap>().map(LedgerEntry.fromJson).toList()
+          : <LedgerEntry>[];
+      notes = rawNotes is List
+          ? rawNotes.whereType<JsonMap>().map(NoteEntry.fromJson).toList()
+          : <NoteEntry>[];
+
+      await _persistCurrentSnapshot(activeSession.userId);
+    } on DomainException catch (e) {
+      if (e.domain == ErrorDomain.auth) {
+        await _forceSignOutExpiredSession();
+        presentDomainError(e);
+      } else if (!silent) {
+        if (transactions.isNotEmpty || notes.isNotEmpty) {
+          ErrorFlashcard.warning(
+            'Offline — displaying cached records.',
+            title: 'SYNC PAUSED',
+          );
+        } else {
+          presentDomainError(e);
+        }
+      }
+    } catch (e) {
+      if (!silent) {
+        presentDomainError(
+          e,
+          fallbackDomain: ErrorDomain.network,
+          genericMessage: 'Failed to sync dashboard.',
+        );
+      }
     } finally {
-      _syncing = false;
+      isSyncing = false;
       notifyListeners();
     }
   }
 
-  void _applyDashboardPayload(Map<String, dynamic> payload) {
-    final rawTx = (payload['transactions'] as List<dynamic>?) ?? const [];
-    final rawNotes = (payload['notes'] as List<dynamic>?) ?? const [];
-
-    _transactions = rawTx
-        .map((e) => LedgerEntry.fromJson(e as Map<String, dynamic>))
-        .toList();
-    _notes = rawNotes
-        .map((e) => NoteEntry.fromJson(e as Map<String, dynamic>))
-        .toList();
-  }
-
-  Future<void> addTransaction({
+  Future<bool> addTransaction({
     required String type,
     required double amount,
     required String category,
     String? description,
   }) async {
-    await api.createTransaction(
-      type: type,
-      amount: amount,
-      category: category,
-      description: description,
-    );
-    await refreshDashboard();
+    final activeSession = session;
+    if (activeSession == null) return false;
+
+    if (amount <= 0 || amount.isNaN || amount.isInfinite) {
+      presentDomainError(
+        DomainException.ledger('Amount must be greater than 0.00.'),
+      );
+      return false;
+    }
+    if (category.trim().isEmpty) {
+      presentDomainError(
+        DomainException.ledger('Category is required.'),
+      );
+      return false;
+    }
+
+    isSyncing = true;
+    notifyListeners();
+
+    try {
+      final createdMap = await api.createTransaction({
+        'type': type,
+        'amount': amount,
+        'category': category.trim(),
+        if (description != null && description.trim().isNotEmpty)
+          'description': description.trim(),
+      });
+
+      final created = LedgerEntry.fromJson(createdMap);
+      transactions = <LedgerEntry>[created, ...transactions];
+      await _persistCurrentSnapshot(activeSession.userId);
+      ErrorFlashcard.success('Transaction added.', title: 'LEDGER');
+      return true;
+    } on DomainException catch (e) {
+      if (e.domain == ErrorDomain.auth) {
+        await _forceSignOutExpiredSession();
+      }
+      presentDomainError(e);
+      return false;
+    } catch (e) {
+      presentDomainError(
+        e,
+        fallbackDomain: ErrorDomain.ledger,
+        genericMessage: 'Could not save ledger entry.',
+      );
+      return false;
+    } finally {
+      isSyncing = false;
+      notifyListeners();
+    }
   }
 
   Future<void> removeTransaction(String id) async {
-    _transactions = _transactions.where((e) => e.id != id).toList();
+    final activeSession = session;
+    if (activeSession == null) return;
+
+    final previous = List<LedgerEntry>.from(transactions);
+    transactions = transactions.where((e) => e.id != id).toList();
     notifyListeners();
-    await api.deleteTransaction(id);
-    await refreshDashboard();
+
+    try {
+      await api.deleteTransaction(id);
+      await _persistCurrentSnapshot(activeSession.userId);
+      ErrorFlashcard.info('Entry deleted.', title: 'LEDGER');
+    } on DomainException catch (e) {
+      transactions = previous;
+      notifyListeners();
+      if (e.domain == ErrorDomain.auth) {
+        await _forceSignOutExpiredSession();
+      }
+      presentDomainError(e);
+    } catch (e) {
+      transactions = previous;
+      notifyListeners();
+      presentDomainError(
+        e,
+        fallbackDomain: ErrorDomain.ledger,
+        genericMessage: 'Could not delete ledger entry.',
+      );
+    }
   }
 
-  Future<void> addNote({
+  Future<bool> addNote({
     required String title,
     required String content,
   }) async {
-    await api.createNote(title: title, content: content);
-    await refreshDashboard();
+    final activeSession = session;
+    if (activeSession == null) return false;
+
+    if (title.trim().isEmpty && content.trim().isEmpty) {
+      presentDomainError(
+        DomainException.notes('Note cannot be empty.'),
+      );
+      return false;
+    }
+
+    isSyncing = true;
+    notifyListeners();
+
+    try {
+      final createdMap = await api.createNote({
+        'title': title.trim(),
+        'content': content.trim(),
+      });
+
+      final created = NoteEntry.fromJson(createdMap);
+      notes = <NoteEntry>[created, ...notes];
+      await _persistCurrentSnapshot(activeSession.userId);
+      ErrorFlashcard.success('Note saved.', title: 'NOTES');
+      return true;
+    } on DomainException catch (e) {
+      if (e.domain == ErrorDomain.auth) {
+        await _forceSignOutExpiredSession();
+      }
+      presentDomainError(e);
+      return false;
+    } catch (e) {
+      presentDomainError(
+        e,
+        fallbackDomain: ErrorDomain.notes,
+        genericMessage: 'Could not save note.',
+      );
+      return false;
+    } finally {
+      isSyncing = false;
+      notifyListeners();
+    }
   }
 
-  Future<void> togglePinNote(NoteEntry note) async {
-    await api.patchNote(note.id, {'is_pinned': !note.isPinned});
-    await refreshDashboard();
+  Future<void> togglePinNote(String id, bool pinned) async {
+    final activeSession = session;
+    if (activeSession == null) return;
+
+    final previous = List<NoteEntry>.from(notes);
+    notes =
+        notes.map((n) => n.id == id ? n.copyWith(pinned: pinned) : n).toList();
+    notifyListeners();
+
+    try {
+      await api.updateNotePin(id, pinned);
+      await _persistCurrentSnapshot(activeSession.userId);
+    } on DomainException catch (e) {
+      notes = previous;
+      notifyListeners();
+      if (e.domain == ErrorDomain.auth) {
+        await _forceSignOutExpiredSession();
+      }
+      presentDomainError(e);
+    } catch (e) {
+      notes = previous;
+      notifyListeners();
+      presentDomainError(
+        e,
+        fallbackDomain: ErrorDomain.notes,
+        genericMessage: 'Could not update note pin.',
+      );
+    }
   }
 
   Future<void> removeNote(String id) async {
-    _notes = _notes.where((n) => n.id != id).toList();
+    final activeSession = session;
+    if (activeSession == null) return;
+
+    final previous = List<NoteEntry>.from(notes);
+    notes = notes.where((n) => n.id != id).toList();
     notifyListeners();
-    await api.deleteNote(id);
-    await refreshDashboard();
+
+    try {
+      await api.deleteNote(id);
+      await _persistCurrentSnapshot(activeSession.userId);
+      ErrorFlashcard.info('Note deleted.', title: 'NOTES');
+    } on DomainException catch (e) {
+      notes = previous;
+      notifyListeners();
+      if (e.domain == ErrorDomain.auth) {
+        await _forceSignOutExpiredSession();
+      }
+      presentDomainError(e);
+    } catch (e) {
+      notes = previous;
+      notifyListeners();
+      presentDomainError(
+        e,
+        fallbackDomain: ErrorDomain.notes,
+        genericMessage: 'Could not delete note.',
+      );
+    }
   }
 
-  /// Logs out the current user so another user can sign in on the same device.
-  Future<void> switchUser() async {
-    final currentId = _session?.userId;
-    await credentials.clearSession();
-    if (currentId != null) {
-      await cache.clearSnapshot(currentId);
+  Future<void> _hydrateFromCache(String userId) async {
+    try {
+      final snapshot = await cache.readDashboardSnapshot(userId);
+      if (snapshot == null) return;
+
+      final cachedTx = snapshot['transactions'];
+      final cachedNotes = snapshot['notes'];
+      transactions = cachedTx is List
+          ? cachedTx.whereType<JsonMap>().map(LedgerEntry.fromJson).toList()
+          : <LedgerEntry>[];
+      notes = cachedNotes is List
+          ? cachedNotes.whereType<JsonMap>().map(NoteEntry.fromJson).toList()
+          : <NoteEntry>[];
+    } catch (_) {
+      transactions = <LedgerEntry>[];
+      notes = <NoteEntry>[];
     }
+  }
+
+  Future<void> _persistCurrentSnapshot(String userId) async {
+    try {
+      await cache.writeDashboardSnapshot(userId, <String, dynamic>{
+        'transactions': transactions.map((e) => e.toJson()).toList(),
+        'notes': notes.map((e) => e.toJson()).toList(),
+      });
+    } catch (_) {
+      // Non-fatal cache write failure; memory state remains consistent
+    }
+  }
+
+  Future<void> _forceSignOutExpiredSession() async {
+    await credentials.clearSession();
     api.setUserToken(null);
-    _session = null;
-    _transactions = const [];
-    _notes = const [];
-    _statusMessage = null;
+    session = null;
+    transactions = <LedgerEntry>[];
+    notes = <NoteEntry>[];
     notifyListeners();
   }
 }

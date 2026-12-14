@@ -1,4 +1,8 @@
+import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:ztar/core/config/app_config.dart';
+import 'package:ztar/core/errors/domain_error.dart';
 import 'package:ztar/core/theme/theme_loader.dart';
 import 'package:ztar/core/theme/theme_slots.dart';
 import 'package:ztar/data/cache/credential_store.dart';
@@ -6,16 +10,35 @@ import 'package:ztar/data/cache/local_cache.dart';
 import 'package:ztar/data/network/api_client.dart';
 import 'package:ztar/logic/app_controller.dart';
 import 'package:ztar/ui/app_shell.dart';
+import 'package:ztar/ui/widgets/error_flashcard.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // 1. Load external monotonic dark theme configuration
+  FlutterError.onError = (FlutterErrorDetails details) {
+    FlutterError.presentError(details);
+    presentDomainError(
+      details.exception,
+      genericMessage: 'An unexpected interface error occurred.',
+    );
+  };
+
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    presentDomainError(
+      error,
+      genericMessage: 'Something went wrong. Please try again.',
+    );
+    return true;
+  };
+
   final ThemeSlots themeSlots = await ThemeSlots.loadFromAsset(
-    'assets/theme/dark_monochrome.json',
+    AppConfig.themeConfigPath,
   );
 
-  // 2. Wire decoupled data and workflow modules
+  if (themeSlots.backgroundSvgPath.isNotEmpty) {
+    await vg.loadPicture(SvgAssetLoader(themeSlots.backgroundSvgPath), null);
+  }
+
   final apiClient = ApiClient();
   final credentialStore = CredentialStore();
   final localCache = LocalCache();
@@ -49,9 +72,15 @@ class LedgerRootApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Ledger',
+      title: 'Ztar',
       debugShowCheckedModeBanner: false,
       theme: ThemeLoader.buildThemeData(themeSlots),
+      builder: (context, child) {
+        return ErrorFlashcardHost(
+          theme: themeSlots,
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
       home: AppShell(
         theme: themeSlots,
         controller: controller,

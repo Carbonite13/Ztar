@@ -2,6 +2,9 @@
 class AppConfig {
   AppConfig._();
 
+  static const String themeConfigPath = 'assets/theme/dark_monochrome.json';
+  static const String settingsIconPath = 'assets/common/settings-ico.svg';
+
   static const String apiBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
     defaultValue: 'http://localhost:10245/api/v1',
