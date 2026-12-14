@@ -116,7 +116,6 @@ class _DefaultRegistryProxy implements NotePluginRegistry {
 
 class _NoteEditorScreenState extends State<NoteEditorScreen> {
   static const Color _pureBlack = Color(0xFF000000);
-  static const String _monoFallback = 'monospace';
 
   late final TextEditingController _titleCtrl;
   late final TextEditingController _contentCtrl;
