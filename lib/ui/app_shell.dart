@@ -30,9 +30,7 @@ class _AppShellState extends State<AppShell>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
   int _activeSegment = 0; // 0 = Ledger, 1 = Notes
-  bool _showSectionHint = false;
   bool _isComposerOpen = false;
-  Timer? _hintTimer;
 
   @override
   void initState() {
@@ -47,14 +45,6 @@ class _AppShellState extends State<AppShell>
 
     setState(() {
       _activeSegment = nextIndex;
-      _showSectionHint = true;
-    });
-
-    _hintTimer?.cancel();
-    _hintTimer = Timer(const Duration(milliseconds: 1300), () {
-      if (mounted) {
-        setState(() => _showSectionHint = false);
-      }
     });
   }
 
@@ -87,7 +77,6 @@ class _AppShellState extends State<AppShell>
 
   @override
   void dispose() {
-    _hintTimer?.cancel();
     _tabController.removeListener(_handleTabChanged);
     _tabController.dispose();
     super.dispose();
@@ -144,7 +133,6 @@ class _AppShellState extends State<AppShell>
                 controller: ctrl,
                 tabController: _tabController,
                 activeSegment: _activeSegment,
-                showSectionHint: _showSectionHint,
                 onOpenComposer: () => unawaited(_openComposer()),
               ),
             ],
@@ -162,7 +150,6 @@ class _DashboardComponentGroup extends StatefulWidget {
   final AppController controller;
   final TabController tabController;
   final int activeSegment;
-  final bool showSectionHint;
   final VoidCallback onOpenComposer;
 
   const _DashboardComponentGroup({
@@ -170,7 +157,6 @@ class _DashboardComponentGroup extends StatefulWidget {
     required this.controller,
     required this.tabController,
     required this.activeSegment,
-    required this.showSectionHint,
     required this.onOpenComposer,
   });
 
@@ -321,71 +307,37 @@ class _DashboardComponentGroupState extends State<_DashboardComponentGroup> {
                         ),
                       ),
 
-                      // Section 2: Swipeable Hidden-Tab Content Stream + Transient Section Hint
+                      // Section 2: Swipeable Hidden-Tab Content Stream
                       Expanded(
-                        child: Stack(
-                          children: [
-                            ScrollConfiguration(
-                              behavior:
-                                  ScrollConfiguration.of(context).copyWith(
-                                dragDevices: const <PointerDeviceKind>{
-                                  PointerDeviceKind.touch,
-                                  PointerDeviceKind.mouse,
-                                  PointerDeviceKind.trackpad,
-                                },
+                        child: ScrollConfiguration(
+                          behavior: ScrollConfiguration.of(context).copyWith(
+                            dragDevices: const <PointerDeviceKind>{
+                              PointerDeviceKind.touch,
+                              PointerDeviceKind.mouse,
+                              PointerDeviceKind.trackpad,
+                            },
+                          ),
+                          child: TabBarView(
+                            controller: widget.tabController,
+                            children: <Widget>[
+                              LedgerPanel(
+                                key: const ValueKey<String>('ledger_panel'),
+                                theme: theme,
+                                entries: widget.controller.transactions,
+                                onUpdate: widget.controller.updateTransaction,
+                                onDelete: widget.controller.removeTransaction,
                               ),
-                              child: TabBarView(
-                                controller: widget.tabController,
-                                children: <Widget>[
-                                  LedgerPanel(
-                                    key: const ValueKey<String>('ledger_panel'),
-                                    theme: theme,
-                                    entries: widget.controller.transactions,
-                                    onUpdate:
-                                        widget.controller.updateTransaction,
-                                    onDelete:
-                                        widget.controller.removeTransaction,
-                                  ),
-                                  NotesPanel(
-                                    key: const ValueKey<String>('notes_panel'),
-                                    theme: theme,
-                                    notes: widget.controller.notes,
-                                    onCreateNote: widget.controller.addNote,
-                                    onUpdateNote: widget.controller.updateNote,
-                                    onTogglePin:
-                                        widget.controller.togglePinNote,
-                                    onDelete: widget.controller.removeNote,
-                                  ),
-                                ],
+                              NotesPanel(
+                                key: const ValueKey<String>('notes_panel'),
+                                theme: theme,
+                                notes: widget.controller.notes,
+                                onCreateNote: widget.controller.addNote,
+                                onUpdateNote: widget.controller.updateNote,
+                                onTogglePin: widget.controller.togglePinNote,
+                                onDelete: widget.controller.removeNote,
                               ),
-                            ),
-                            Positioned(
-                              top: 12,
-                              left: 0,
-                              right: 0,
-                              child: IgnorePointer(
-                                child: Center(
-                                  child: AnimatedOpacity(
-                                    opacity: widget.showSectionHint ? 1.0 : 0.0,
-                                    duration: const Duration(milliseconds: 200),
-                                    curve: Curves.easeOutCubic,
-                                    child: AnimatedSlide(
-                                      offset: widget.showSectionHint
-                                          ? Offset.zero
-                                          : const Offset(0, -0.25),
-                                      duration:
-                                          const Duration(milliseconds: 200),
-                                      curve: Curves.easeOutCubic,
-                                      child: _SectionSwitchHint(
-                                        theme: theme,
-                                        activeIndex: widget.activeSegment,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ],
@@ -475,60 +427,6 @@ class _SlideUpActionHint extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-/// Minimal monochrome hint badge shown briefly when swiping between Ledger and Notes.
-class _SectionSwitchHint extends StatelessWidget {
-  final ThemeSlots theme;
-  final int activeIndex;
-
-  const _SectionSwitchHint({
-    required this.theme,
-    required this.activeIndex,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final label = activeIndex == 0 ? 'LEDGER' : 'NOTES';
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: theme.surfaceElevated,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: theme.borderHairline, width: 1),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _buildDot(isActive: activeIndex == 0),
-          const SizedBox(width: 4),
-          _buildDot(isActive: activeIndex == 1),
-          const SizedBox(width: 8),
-          Text(
-            label,
-            style: TextStyle(
-              color: theme.textPrimary,
-              fontSize: 10,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 1.8,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDot({required bool isActive}) {
-    return Container(
-      width: 5,
-      height: 5,
-      decoration: BoxDecoration(
-        color: isActive ? theme.textPrimary : theme.textMuted,
-        shape: BoxShape.circle,
       ),
     );
   }

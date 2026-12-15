@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:ztar/core/config/app_config.dart';
 import 'package:ztar/core/errors/domain_error.dart';
 import 'package:ztar/core/theme/theme_loader.dart';
