@@ -3,6 +3,19 @@
     "outputDirectory": "build/web",
     "headers": [
         {
+            "source": "/manifest.json",
+            "headers": [
+                {
+                    "key": "Content-Type",
+                    "value": "application/manifest+json"
+                },
+                {
+                    "key": "Cache-Control",
+                    "value": "no-cache, no-store, must-revalidate"
+                }
+            ]
+        },
+        {
             "source": "/(sqflite_sw\\.js|.*\\.wasm)",
             "headers": [
                 {
