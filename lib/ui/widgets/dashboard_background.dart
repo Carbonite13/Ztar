@@ -4,8 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:ztar/core/theme/theme_slots.dart';
 
-/// 3-layer background that rasterizes the SVG tile once into a GPU [ui.Image]
-/// so scrolling, swiping, and keyboard animations never re-tessellate vectors.
+/// 3-layer edge-to-edge background that rasterizes the SVG tile once into a GPU
+/// [ui.Image] and repeats it vertically via [ui.ImageShader] with zero seams.
 class DashboardBackground extends StatefulWidget {
   final ThemeSlots theme;
 
@@ -53,9 +53,8 @@ class _DashboardBackgroundState extends State<DashboardBackground> {
         return;
       }
 
-      // Rasterize at 720px logical width once into a reusable GPU texture
-      const int targetW = 720;
-      final int targetH = (targetW * (srcH / srcW)).round().clamp(1, 2048);
+      const int targetW = 1080;
+      final int targetH = (targetW * (srcH / srcW)).round().clamp(1, 4096);
       final scale = targetW / srcW;
 
       final recorder = ui.PictureRecorder();
@@ -103,7 +102,7 @@ class _DashboardBackgroundState extends State<DashboardBackground> {
           ColoredBox(color: t.canvasBase),
           if (_tileImage != null)
             CustomPaint(
-              painter: _CachedImageTilePainter(
+              painter: _SeamlessVerticalTilePainter(
                 tile: _tileImage!,
                 tint: tintedColor,
               ),
@@ -134,40 +133,37 @@ class _DashboardBackgroundState extends State<DashboardBackground> {
   }
 }
 
-class _CachedImageTilePainter extends CustomPainter {
+class _SeamlessVerticalTilePainter extends CustomPainter {
   final ui.Image tile;
   final Color tint;
 
-  const _CachedImageTilePainter({
+  const _SeamlessVerticalTilePainter({
     required this.tile,
     required this.tint,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (size.width <= 0 || size.height <= 0) return;
+    if (size.width <= 0 || size.height <= 0 || tile.width <= 0) return;
 
-    final srcRect = Rect.fromLTWH(
-      0,
-      0,
-      tile.width.toDouble(),
-      tile.height.toDouble(),
-    );
-    final tileHeight = size.width * (tile.height / tile.width);
+    final scale = size.width / tile.width;
+    final matrix = Matrix4.diagonal3Values(scale, scale, 1.0).storage;
+
     final paint = Paint()
-      ..filterQuality = FilterQuality.low
+      ..shader = ui.ImageShader(
+        tile,
+        TileMode.clamp,
+        TileMode.repeated,
+        matrix,
+        filterQuality: FilterQuality.medium,
+      )
       ..colorFilter = ColorFilter.mode(tint, BlendMode.srcIn);
 
-    var y = 0.0;
-    while (y < size.height) {
-      final dstRect = Rect.fromLTWH(0, y, size.width, tileHeight);
-      canvas.drawImageRect(tile, srcRect, dstRect, paint);
-      y += tileHeight;
-    }
+    canvas.drawRect(Offset.zero & size, paint);
   }
 
   @override
-  bool shouldRepaint(covariant _CachedImageTilePainter oldDelegate) {
+  bool shouldRepaint(covariant _SeamlessVerticalTilePainter oldDelegate) {
     return oldDelegate.tile != tile || oldDelegate.tint != tint;
   }
 }
