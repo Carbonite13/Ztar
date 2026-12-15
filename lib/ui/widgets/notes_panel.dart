@@ -71,6 +71,9 @@ class NotesPanel extends StatelessWidget {
       });
 
     return GridView.builder(
+      physics: const AlwaysScrollableScrollPhysics(
+        parent: BouncingScrollPhysics(),
+      ),
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 96),
       itemCount: sortedNotes.length,
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(

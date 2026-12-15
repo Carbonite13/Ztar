@@ -37,34 +37,31 @@ class AuthModal extends StatefulWidget {
       context: context,
       barrierDismissible: true,
       barrierLabel: 'Dismiss login modal',
-      barrierColor: theme.canvasBase.withAlpha(150),
-      transitionDuration: const Duration(milliseconds: 200),
+      barrierColor: theme.canvasBase.withAlpha(220),
+      transitionDuration: const Duration(milliseconds: 180),
       pageBuilder: (dialogContext, _, __) {
-        return BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-          child: SafeArea(
-            child: Center(
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  24,
-                  24,
-                  24,
-                  MediaQuery.of(dialogContext).viewInsets.bottom + 24,
-                ),
-                child: Material(
-                  color: Colors.transparent,
-                  child: AuthModal(
-                    theme: theme,
-                    isOverlay: true,
-                    onSubmit: (username, passcode) async {
-                      final ok =
-                          await controller.authenticate(username, passcode);
-                      if (ok && dialogContext.mounted) {
-                        Navigator.of(dialogContext).pop();
-                      }
-                      return ok;
-                    },
-                  ),
+        return SafeArea(
+          child: Center(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                24,
+                24,
+                24,
+                MediaQuery.of(dialogContext).viewInsets.bottom + 24,
+              ),
+              child: Material(
+                color: Colors.transparent,
+                child: AuthModal(
+                  theme: theme,
+                  isOverlay: true,
+                  onSubmit: (username, passcode) async {
+                    final ok =
+                        await controller.authenticate(username, passcode);
+                    if (ok && dialogContext.mounted) {
+                      Navigator.of(dialogContext).pop();
+                    }
+                    return ok;
+                  },
                 ),
               ),
             ),

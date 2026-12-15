@@ -35,6 +35,9 @@ class LedgerPanel extends StatelessWidget {
     }
 
     return ListView.separated(
+      physics: const AlwaysScrollableScrollPhysics(
+        parent: BouncingScrollPhysics(),
+      ),
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 96),
       itemCount: entries.length,
       separatorBuilder: (_, __) => const SizedBox(height: 10),
@@ -146,26 +149,20 @@ class AddTransactionSheet extends StatefulWidget {
       context: context,
       barrierDismissible: true,
       barrierLabel: 'Dismiss expense entry modal',
-      barrierColor: modalCfg.backdropColor,
-      transitionDuration: const Duration(milliseconds: 220),
+      barrierColor: theme.canvasBase.withAlpha(220),
+      transitionDuration: const Duration(milliseconds: 180),
       pageBuilder: (dialogContext, _, __) {
-        return BackdropFilter(
-          filter: ImageFilter.blur(
-            sigmaX: modalCfg.backdropBlurSigma,
-            sigmaY: modalCfg.backdropBlurSigma,
-          ),
-          child: SafeArea(
-            top: false,
-            child: Align(
-              alignment: Alignment.bottomCenter,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 560),
-                child: Material(
-                  color: Colors.transparent,
-                  child: AddTransactionSheet(
-                    theme: theme,
-                    onSave: onSave,
-                  ),
+        return SafeArea(
+          top: false,
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: Material(
+                color: Colors.transparent,
+                child: AddTransactionSheet(
+                  theme: theme,
+                  onSave: onSave,
                 ),
               ),
             ),
@@ -182,7 +179,7 @@ class AddTransactionSheet extends StatefulWidget {
           opacity: curved,
           child: SlideTransition(
             position: Tween<Offset>(
-              begin: const Offset(0, 0.16),
+              begin: const Offset(0, 0.12),
               end: Offset.zero,
             ).animate(curved),
             child: child,

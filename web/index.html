@@ -1,34 +1,35 @@
 <!DOCTYPE html>
-<html lang="en">
+<html>
 
 <head>
     <base href="$FLUTTER_BASE_HREF">
 
     <meta charset="UTF-8">
     <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+    <meta name="viewport"
+        content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <meta name="description" content="Ztar — personal ledger and note-keeping PWA.">
 
-    <!-- iOS PWA meta tags & icons -->
+    <!-- PWA & iOS Standalone Meta -->
+    <meta name="theme-color" content="#0A0A0A">
     <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Ztar">
     <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
-    <!-- Google Fonts: Nunito (sans-serif) & Inconsolata (monospace) -->
+    <!-- Trimmed Google Fonts (only active weights) -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link
-        href="https://fonts.googleapis.com/css2?family=Inconsolata:wght@200..900&family=Nunito:ital,wght@0,200..1000;1,200..1000&display=swap"
-        rel="stylesheet">
+        href="https://fonts.googleapis.com/css2?family=Inconsolata:wght@300;400;500&family=Nunito:wght@300;400;500;600;700&display=swap"
+        rel="stylesheet" media="print" onload="this.media='all'">
 
-    <!-- Favicon -->
     <link rel="icon" type="image/png" href="favicon.png" />
-
     <title>Ztar</title>
     <link rel="manifest" href="manifest.json">
 
     <style>
-        /* Enforce monotonic dark canvas before Flutter engine mounts */
         html,
         body {
             margin: 0;
@@ -38,18 +39,10 @@
             background-color: #0A0A0A;
             overflow: hidden;
             overscroll-behavior: none;
-            touch-action: pan-x pan-y;
+            touch-action: manipulation;
+            -webkit-tap-highlight-color: transparent;
             -webkit-user-select: none;
             user-select: none;
-            -webkit-tap-highlight-color: transparent;
-        }
-
-        /* Strip browser focus rings and outlines globally */
-        *,
-        *:focus,
-        *:active {
-            outline: none !important;
-            box-shadow: none !important;
         }
     </style>
 </head>

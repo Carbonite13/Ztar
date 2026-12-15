@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -35,25 +36,22 @@ Future<void> main() async {
     AppConfig.themeConfigPath,
   );
 
-  if (themeSlots.backgroundSvgPath.isNotEmpty) {
-    try {
-      await vg.loadPicture(SvgAssetLoader(themeSlots.backgroundSvgPath), null);
-    } catch (e) {
-      debugPrint('SVG precache skipped $e');
-    }
-  }
-
-  final apiClient = ApiClient();
-  final credentialStore = CredentialStore();
-  final localDatabase = LocalDatabase();
-
   final appController = AppController(
-    api: apiClient,
-    credentials: credentialStore,
-    db: localDatabase,
+    api: ApiClient(),
+    credentials: CredentialStore(),
+    db: LocalDatabase(),
   );
 
-  await appController.initialize();
+  // Kick off SQLite WASM + session restore without blocking first frame
+  unawaited(appController.initialize());
+
+  if (themeSlots.backgroundSvgPath.isNotEmpty) {
+    unawaited(
+      vg
+          .loadPicture(SvgAssetLoader(themeSlots.backgroundSvgPath), null)
+          .catchError((_) => null),
+    );
+  }
 
   runApp(
     LedgerRootApp(
