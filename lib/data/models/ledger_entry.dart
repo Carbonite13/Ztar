@@ -73,4 +73,25 @@ class LedgerEntry {
       'created_at': createdAt.toIso8601String(),
     };
   }
+
+  LedgerEntry copyWith({
+    String? id,
+    String? type,
+    double? amount,
+    String? category,
+    String? description,
+    bool clearDescription = false,
+    DateTime? createdAt,
+    String? syncStatus,
+  }) {
+    return LedgerEntry(
+      id: id ?? this.id,
+      type: type ?? this.type,
+      amount: amount ?? this.amount,
+      category: category ?? this.category,
+      description: clearDescription ? null : (description ?? this.description),
+      createdAt: createdAt ?? this.createdAt,
+      syncStatus: syncStatus ?? this.syncStatus,
+    );
+  }
 }

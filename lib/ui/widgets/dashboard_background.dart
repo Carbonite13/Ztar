@@ -25,7 +25,11 @@ class _DashboardBackgroundState extends State<DashboardBackground> {
   @override
   void initState() {
     super.initState();
-    unawaited(_rasterizeSvgTile());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        unawaited(_rasterizeSvgTile());
+      }
+    });
   }
 
   @override

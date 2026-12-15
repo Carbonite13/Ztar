@@ -72,36 +72,29 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> initialize() async {
-    isBootstrapping = true;
-    notifyListeners();
-
     try {
-      await db.init();
+      // 1. Restore session metadata first so frame 1 paints the real UI
       final restored = await credentials.restoreSession();
       if (restored != null) {
         session = restored;
-        api.setUserToken(restored.isOfflineOnly ? null : restored.apiToken);
-        await _reloadFromSqlite(restored.userId);
-        isBootstrapping = false;
-        notifyListeners();
-
-        // Automatically sync on app launch if authenticated and online
-        if (!restored.isOfflineOnly) {
-          unawaited(syncNow(manual: false));
+        if (restored.apiToken.isNotEmpty) {
+          api.setUserToken(restored.apiToken);
         }
-        return;
       }
-    } catch (e) {
-      presentDomainError(
-        e,
-        fallbackDomain: ErrorDomain.storage,
-        genericMessage: 'Could not initialize local database.',
-      );
-    } finally {
-      if (isBootstrapping) {
-        isBootstrapping = false;
+
+      // 2. Unblock first paint BEFORE sqlite3.wasm + IndexedDB spin up
+      isBootstrapping = false;
+      notifyListeners();
+
+      // 3. Hydrate SQLite3 rows asynchronously after frame 1 renders
+      if (session != null) {
+        await _reloadFromSqlite(session!.userId);
         notifyListeners();
+        unawaited(syncIfNeeded(manual: false));
       }
+    } catch (_) {
+      isBootstrapping = false;
+      notifyListeners();
     }
   }
 
@@ -291,57 +284,105 @@ class AppController extends ChangeNotifier with WidgetsBindingObserver {
   Future<bool> addTransaction({
     required String type,
     required double amount,
-    required String category,
+    String category = 'General',
     String? description,
   }) async {
     final activeSession = session;
     if (activeSession == null) return false;
 
-    if (amount <= 0 || amount.isNaN || amount.isInfinite) {
-      presentDomainError(
-        DomainException.ledger('Amount must be greater than 0.00.'),
-      );
-      return false;
-    }
-    if (category.trim().isEmpty) {
-      presentDomainError(
-        DomainException.ledger('Category is required.'),
-      );
-      return false;
-    }
+    final resolvedCategory =
+        category.trim().isEmpty ? 'General' : category.trim();
+    final cleanDescription = description?.trim();
+
+    final localEntry = LedgerEntry(
+      id: 'local_${DateTime.now().microsecondsSinceEpoch}',
+      type: type,
+      amount: amount,
+      category: resolvedCategory,
+      description: (cleanDescription == null || cleanDescription.isEmpty)
+          ? null
+          : cleanDescription,
+      createdAt: DateTime.now(),
+      syncStatus: SyncStatus.pendingCreate,
+    );
 
     try {
-      final localEntry = LedgerEntry(
-        id: _generateLocalId('tx'),
-        type: type,
-        amount: amount,
-        category: category.trim(),
-        description: (description != null && description.trim().isNotEmpty)
-            ? description.trim()
-            : null,
-        createdAt: DateTime.now(),
-        syncStatus: SyncStatus.pendingCreate,
-      );
+      transactions = <LedgerEntry>[localEntry, ...transactions];
+      hasPendingSync = true;
+      notifyListeners();
 
       await db.upsertTransaction(
         localEntry,
         userId: activeSession.userId,
         syncStatus: SyncStatus.pendingCreate,
       );
-
-      await _reloadFromSqlite(activeSession.userId);
-      notifyListeners();
-
-      ErrorFlashcard.success('Transaction saved.', title: 'LEDGER');
-
-      // Async background sync check
       unawaited(syncIfNeeded(manual: false));
       return true;
     } catch (e) {
       presentDomainError(
         e,
         fallbackDomain: ErrorDomain.ledger,
-        genericMessage: 'Could not save ledger entry to local database.',
+        genericMessage: 'Could not save entry to local database.',
+      );
+      return false;
+    }
+  }
+
+  Future<bool> updateTransaction({
+    required String id,
+    required String type,
+    required double amount,
+    String category = 'General',
+    String? description,
+  }) async {
+    final activeSession = session;
+    if (activeSession == null) return false;
+
+    final resolvedCategory =
+        category.trim().isEmpty ? 'General' : category.trim();
+    final cleanDescription = description?.trim();
+
+    final index = transactions.indexWhere((e) => e.id == id);
+    if (index == -1) return false;
+
+    final existing = transactions[index];
+    final nextStatus = existing.syncStatus == SyncStatus.pendingCreate
+        ? SyncStatus.pendingCreate
+        : SyncStatus.pendingUpdate;
+
+    final updatedEntry = LedgerEntry(
+      id: existing.id,
+      type: type,
+      amount: amount,
+      category: resolvedCategory,
+      description: (cleanDescription == null || cleanDescription.isEmpty)
+          ? null
+          : cleanDescription,
+      createdAt: existing.createdAt,
+      syncStatus: nextStatus,
+    );
+
+    try {
+      final updatedList = List<LedgerEntry>.of(transactions);
+      updatedList[index] = updatedEntry;
+      transactions = updatedList;
+      hasPendingSync = true;
+      notifyListeners();
+
+      await db.updateTransactionLocal(
+        id: id,
+        type: type,
+        amount: amount,
+        category: resolvedCategory,
+        description: updatedEntry.description,
+      );
+      unawaited(syncIfNeeded(manual: false));
+      return true;
+    } catch (e) {
+      presentDomainError(
+        e,
+        fallbackDomain: ErrorDomain.ledger,
+        genericMessage: 'Could not update entry in local database.',
       );
       return false;
     }

@@ -341,6 +341,8 @@ class _DashboardComponentGroupState extends State<_DashboardComponentGroup> {
                                     key: const ValueKey<String>('ledger_panel'),
                                     theme: theme,
                                     entries: widget.controller.transactions,
+                                    onUpdate:
+                                        widget.controller.updateTransaction,
                                     onDelete:
                                         widget.controller.removeTransaction,
                                   ),

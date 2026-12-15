@@ -18,7 +18,13 @@
     <meta name="apple-mobile-web-app-title" content="Ztar">
     <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
-    <!-- Trimmed Google Fonts (only active weights) -->
+    <!-- Parallel Preload of Critical Flutter & SQLite WASM Payloads -->
+    <link rel="preload" href="flutter_bootstrap.js" as="script">
+    <link rel="preload" href="main.dart.js" as="script">
+    <link rel="preload" href="canvaskit/canvaskit.wasm" as="fetch" crossorigin>
+    <link rel="preload" href="sqlite3.wasm" as="fetch" crossorigin>
+
+    <!-- Non-Blocking Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link

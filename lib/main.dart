@@ -32,8 +32,8 @@ Future<void> main() async {
     return true;
   };
 
-  final ThemeSlots themeSlots = await ThemeSlots.loadFromAsset(
-    AppConfig.themeConfigPath,
+  final themeNotifier = ValueNotifier<ThemeSlots>(
+    ThemeSlots.defaultDarkMonochrome(),
   );
 
   final appController = AppController(
@@ -42,21 +42,22 @@ Future<void> main() async {
     db: LocalDatabase(),
   );
 
-  // Kick off SQLite WASM + session restore without blocking first frame
   unawaited(appController.initialize());
 
-  if (themeSlots.backgroundSvgPath.isNotEmpty) {
-    unawaited(
-      vg
-          .loadPicture(SvgAssetLoader(themeSlots.backgroundSvgPath), null)
-          .catchError((_) => null),
-    );
-  }
+  // Hot-reload external theme overrides after first paint
+  unawaited(
+    ThemeSlots.loadFromAsset(AppConfig.themeConfigPath)
+        .then((loaded) => themeNotifier.value = loaded)
+        .catchError((_) => themeNotifier.value),
+  );
 
   runApp(
-    LedgerRootApp(
-      themeSlots: themeSlots,
-      controller: appController,
+    ValueListenableBuilder<ThemeSlots>(
+      valueListenable: themeNotifier,
+      builder: (_, activeTheme, __) => LedgerRootApp(
+        themeSlots: activeTheme,
+        controller: appController,
+      ),
     ),
   );
 }

@@ -197,11 +197,18 @@ class LocalDatabase {
     final db = await database;
     final rows = await db.query(
       'ledger_entries',
-      where: 'user_id = ? AND sync_status != ?',
-      whereArgs: <Object>[userId, SyncStatus.synced],
+      where: 'user_id = ? AND sync_status IN (?, ?, ?)',
+      whereArgs: <Object>[
+        userId,
+        SyncStatus.pendingCreate,
+        SyncStatus.pendingUpdate,
+        SyncStatus.pendingDelete,
+      ],
       orderBy: 'created_at ASC',
     );
-    return rows.map(LedgerEntry.fromDbMap).toList();
+    return rows
+        .map((row) => LedgerEntry.fromJson(Map<String, dynamic>.from(row)))
+        .toList(growable: false);
   }
 
   /// Replaces a local temporary entry with the server-confirmed record.
@@ -302,6 +309,45 @@ class LocalDatabase {
       <String, Object?>{
         'pinned': pinned ? 1 : 0,
         'updated_at': DateTime.now().toIso8601String(),
+        'sync_status': nextStatus,
+      },
+      where: 'id = ?',
+      whereArgs: <Object>[id],
+    );
+  }
+
+  /// Updates a ledger entry in SQLite3 while preserving `pending_create`
+  /// if the record has not yet synced to the server.
+  Future<void> updateTransactionLocal({
+    required String id,
+    required String type,
+    required double amount,
+    required String category,
+    String? description,
+  }) async {
+    final db = await database;
+    final existing = await db.query(
+      'ledger_entries',
+      columns: <String>['sync_status'],
+      where: 'id = ?',
+      whereArgs: <Object>[id],
+      limit: 1,
+    );
+
+    if (existing.isEmpty) return;
+
+    final currentStatus = existing.first['sync_status']?.toString();
+    final nextStatus = currentStatus == SyncStatus.pendingCreate
+        ? SyncStatus.pendingCreate
+        : SyncStatus.pendingUpdate;
+
+    await db.update(
+      'ledger_entries',
+      <String, Object?>{
+        'type': type,
+        'amount': amount,
+        'category': category,
+        'description': description,
         'sync_status': nextStatus,
       },
       where: 'id = ?',

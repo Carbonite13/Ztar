@@ -68,6 +68,17 @@ class ApiClient {
     );
   }
 
+  Future<JsonMap> updateTransaction(String id, JsonMap payload) async {
+    return _send(
+      domain: ErrorDomain.ledger,
+      request: () => _client.patch(
+        _uri('/ledger/$id'),
+        headers: _headers(),
+        body: jsonEncode(payload),
+      ),
+    );
+  }
+
   Future<void> deleteTransaction(String id) async {
     await _send(
       domain: ErrorDomain.ledger,
