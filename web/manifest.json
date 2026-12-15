@@ -1,36 +1,43 @@
 {
-    "name": "Ztar",
-    "short_name": "Ztar",
-    "start_url": ".",
-    "display": "standalone",
-    "background_color": "#0A0A0A",
-    "theme_color": "#0A0A0A",
-    "orientation": "portrait",
-    "prefer_related_applications": false,
-    "icons": [
+    "$schema": "https://openapi.vercel.sh/vercel.json",
+    "outputDirectory": "build/web",
+    "headers": [
         {
-            "src": "icons/Icon-192.png",
-            "sizes": "192x192",
-            "type": "image/png",
-            "purpose": "any"
+            "source": "/(flutter_service_worker.js|flutter_bootstrap.js|index.html|manifest.json)",
+            "headers": [
+                {
+                    "key": "Cache-Control",
+                    "value": "no-cache, no-store, must-revalidate"
+                }
+            ]
         },
         {
-            "src": "icons/Icon-512.png",
-            "sizes": "512x512",
-            "type": "image/png",
-            "purpose": "any"
+            "source": "/(.*\\.wasm)",
+            "headers": [
+                {
+                    "key": "Content-Type",
+                    "value": "application/wasm"
+                },
+                {
+                    "key": "Cache-Control",
+                    "value": "public, max-age=31536000, immutable"
+                }
+            ]
         },
         {
-            "src": "icons/Icon-maskable-192.png",
-            "sizes": "192x192",
-            "type": "image/png",
-            "purpose": "maskable"
-        },
+            "source": "/(assets|canvaskit)/(.*)",
+            "headers": [
+                {
+                    "key": "Cache-Control",
+                    "value": "public, max-age=31536000, immutable"
+                }
+            ]
+        }
+    ],
+    "rewrites": [
         {
-            "src": "icons/Icon-maskable-512.png",
-            "sizes": "512x512",
-            "type": "image/png",
-            "purpose": "maskable"
+            "source": "/(.*)",
+            "destination": "/index.html"
         }
     ]
 }

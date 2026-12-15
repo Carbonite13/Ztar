@@ -1,6 +1,6 @@
+import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:ztar/core/config/app_config.dart';
 import 'package:ztar/core/errors/domain_error.dart';
 import 'package:ztar/core/theme/theme_loader.dart';
@@ -31,34 +31,32 @@ Future<void> main() async {
     return true;
   };
 
-  final ThemeSlots themeSlots = await ThemeSlots.loadFromAsset(
-    AppConfig.themeConfigPath,
+  final themeNotifier = ValueNotifier<ThemeSlots>(
+    ThemeSlots.defaultDarkMonochrome(),
   );
-
-  if (themeSlots.backgroundSvgPath.isNotEmpty) {
-    try {
-      await vg.loadPicture(SvgAssetLoader(themeSlots.backgroundSvgPath), null);
-    } catch (e) {
-      debugPrint('SVG precache skipped $e');
-    }
-  }
-
-  final apiClient = ApiClient();
-  final credentialStore = CredentialStore();
-  final localDatabase = LocalDatabase();
 
   final appController = AppController(
-    api: apiClient,
-    credentials: credentialStore,
-    db: localDatabase,
+    api: ApiClient(),
+    credentials: CredentialStore(),
+    db: LocalDatabase(),
   );
 
-  await appController.initialize();
+  unawaited(appController.initialize());
+
+  // Hot-reload external theme overrides after first paint
+  unawaited(
+    ThemeSlots.loadFromAsset(AppConfig.themeConfigPath)
+        .then((loaded) => themeNotifier.value = loaded)
+        .catchError((_) => themeNotifier.value),
+  );
 
   runApp(
-    LedgerRootApp(
-      themeSlots: themeSlots,
-      controller: appController,
+    ValueListenableBuilder<ThemeSlots>(
+      valueListenable: themeNotifier,
+      builder: (_, activeTheme, __) => LedgerRootApp(
+        themeSlots: activeTheme,
+        controller: appController,
+      ),
     ),
   );
 }

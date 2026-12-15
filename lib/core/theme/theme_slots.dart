@@ -114,6 +114,54 @@ class ThemeSlots {
           'monospace',
       ];
 
+  /// Synchronous default matching `assets/theme/dark_monochrome.json` so
+  /// `runApp()` renders frame 1 without waiting on an HTTP asset fetch.
+  factory ThemeSlots.defaultDarkMonochrome() {
+    const canvasBase = Color(0xFF0A0A0A);
+    const surfacePrimary = Color(0xFF121212);
+    const surfaceElevated = Color(0xFF1A1A1A);
+    const borderHairline = Color(0xFF2A2A2A);
+    const textPrimary = Color(0xFFF5F5F5);
+    const textSecondary = Color(0xFF9E9E9E);
+
+    return ThemeSlots(
+      canvasBase: canvasBase,
+      surfacePrimary: surfacePrimary,
+      surfaceElevated: surfaceElevated,
+      borderHairline: borderHairline,
+      textPrimary: textPrimary,
+      textSecondary: textSecondary,
+      textMuted: const Color(0xFF616161),
+      ctaFill: const Color(0xFFF5F5F5),
+      ctaText: const Color(0xFF0A0A0A),
+      pillFill: const Color(0xFF1E1E1E),
+      pillActiveFill: const Color(0xFFE0E0E0),
+      pillActiveText: const Color(0xFF0A0A0A),
+      canvasStroke: const Color(0xFF222222),
+      indicatorPositive: const Color(0xFFE0E0E0),
+      indicatorNegative: const Color(0xFF757575),
+      fontFamily: 'Nunito',
+      fallbackSansFontFamily: 'sans-serif',
+      monoFontFamily: 'Inconsolata',
+      fallbackMonoFontFamily: 'monospace',
+      authBackgroundSvgPath: 'assets/common/auth_bg.svg',
+      authBackgroundOpacity: 0.9,
+      backgroundSvgPath: 'assets/common/ztar-dashboard-bg-transparent.svg',
+      backgroundSvgOpacity: 0.85,
+      backgroundSvgTint: const Color(0xFFFFFFFF),
+      backgroundGradientBottom: const Color(0xFF000000),
+      backgroundGradientFadeEnd: 0.5,
+      expenseModal: _parseExpenseModal(
+        const <String, dynamic>{},
+        fallbackCanvas: canvasBase,
+        fallbackSurface: surfacePrimary,
+        fallbackBorder: borderHairline,
+        fallbackTextPrimary: textPrimary,
+        fallbackTextSecondary: textSecondary,
+      ),
+    );
+  }
+
   const ThemeSlots({
     required this.canvasBase,
     required this.surfacePrimary,

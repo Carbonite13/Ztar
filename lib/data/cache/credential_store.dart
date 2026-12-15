@@ -30,6 +30,7 @@ class UserSession {
 
 class CredentialStore {
   static const String _keyOfflineMode = 'ledger_auth_offline_mode';
+  static const String _keyHasVaultSession = 'ledger_has_vault_session';
 
   final FlutterSecureStorage _storage;
 
@@ -50,6 +51,7 @@ class CredentialStore {
 
     if (kIsWeb) {
       html.window.localStorage.remove(_keyOfflineMode);
+      html.window.localStorage[_keyHasVaultSession] = 'true';
     }
 
     try {
@@ -61,6 +63,9 @@ class CredentialStore {
       ]);
     } catch (_) {
       await clearSession();
+      if (kIsWeb) {
+        html.window.localStorage[_keyHasVaultSession] = 'true';
+      }
       await Future.wait(<Future<void>>[
         _storage.write(key: AppConfig.keyApiToken, value: session.apiToken),
         _storage.write(key: AppConfig.keyUsername, value: session.username),
@@ -72,6 +77,7 @@ class CredentialStore {
   Future<void> saveOfflineMode() async {
     if (kIsWeb) {
       html.window.localStorage[_keyOfflineMode] = 'true';
+      html.window.localStorage.remove(_keyHasVaultSession);
     }
     try {
       await _storage.write(key: _keyOfflineMode, value: 'true');
@@ -81,8 +87,14 @@ class CredentialStore {
   }
 
   Future<UserSession?> restoreSession() async {
-    if (kIsWeb && html.window.localStorage[_keyOfflineMode] == 'true') {
-      return UserSession.offline();
+    if (kIsWeb) {
+      if (html.window.localStorage[_keyOfflineMode] == 'true') {
+        return UserSession.offline();
+      }
+      // Fast 0ms exit when no WebCrypto vault session was ever stored
+      if (html.window.localStorage[_keyHasVaultSession] == 'false') {
+        return null;
+      }
     }
 
     try {
@@ -104,6 +116,9 @@ class CredentialStore {
           username.isNotEmpty &&
           userId != null &&
           userId.isNotEmpty) {
+        if (kIsWeb) {
+          html.window.localStorage[_keyHasVaultSession] = 'true';
+        }
         return UserSession(
           userId: userId,
           username: username,
@@ -112,9 +127,15 @@ class CredentialStore {
       }
 
       if (offlineFlag == 'true') {
+        if (kIsWeb) {
+          html.window.localStorage[_keyOfflineMode] = 'true';
+        }
         return UserSession.offline();
       }
 
+      if (kIsWeb) {
+        html.window.localStorage[_keyHasVaultSession] = 'false';
+      }
       return null;
     } catch (_) {
       await clearSession();
@@ -125,6 +146,7 @@ class CredentialStore {
   Future<void> clearSession() async {
     if (kIsWeb) {
       html.window.localStorage.remove(_keyOfflineMode);
+      html.window.localStorage[_keyHasVaultSession] = 'false';
     }
     try {
       await Future.wait(<Future<void>>[

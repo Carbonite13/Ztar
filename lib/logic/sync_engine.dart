@@ -132,6 +132,34 @@ class SyncEngine {
           userId: userId,
         );
         pushed++;
+      } else if (tx.syncStatus == SyncStatus.pendingUpdate) {
+        final cleanDescription = tx.description?.trim();
+        final updatedMap = await api.updateTransaction(tx.id, <String, dynamic>{
+          'type': tx.type,
+          'amount': tx.amount,
+          'category': tx.category,
+          'description':
+              (cleanDescription != null && cleanDescription.isNotEmpty)
+                  ? cleanDescription
+                  : null,
+        });
+        final serverEntry = updatedMap.isNotEmpty
+            ? LedgerEntry.fromJson(updatedMap)
+            : LedgerEntry(
+                id: tx.id,
+                type: tx.type,
+                amount: tx.amount,
+                category: tx.category,
+                description: tx.description,
+                createdAt: tx.createdAt,
+                syncStatus: SyncStatus.synced,
+              );
+        await db.markTransactionSynced(
+          localId: tx.id,
+          serverEntry: serverEntry,
+          userId: userId,
+        );
+        pushed++;
       } else if (tx.syncStatus == SyncStatus.pendingDelete) {
         await api.deleteTransaction(tx.id);
         await db.hardDeleteTransaction(tx.id);

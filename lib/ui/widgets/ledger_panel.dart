@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:ztar/core/errors/domain_error.dart';
 import 'package:ztar/core/theme/theme_slots.dart';
@@ -7,15 +6,24 @@ import 'package:ztar/data/models/ledger_entry.dart';
 import 'package:ztar/ui/widgets/pill_button.dart';
 
 /// Displays the user's chronological income and expense entries.
+/// Tapping an entry opens the blurred composer modal to edit it.
 class LedgerPanel extends StatelessWidget {
   final ThemeSlots theme;
   final List<LedgerEntry> entries;
+  final Future<bool> Function({
+    required String id,
+    required String type,
+    required double amount,
+    String category,
+    String? description,
+  }) onUpdate;
   final Future<void> Function(String id) onDelete;
 
   const LedgerPanel({
     super.key,
     required this.theme,
     required this.entries,
+    required this.onUpdate,
     required this.onDelete,
   });
 
@@ -35,6 +43,9 @@ class LedgerPanel extends StatelessWidget {
     }
 
     return ListView.separated(
+      physics: const AlwaysScrollableScrollPhysics(
+        parent: BouncingScrollPhysics(),
+      ),
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 96),
       itemCount: entries.length,
       separatorBuilder: (_, __) => const SizedBox(height: 10),
@@ -45,65 +56,88 @@ class LedgerPanel extends StatelessWidget {
         final amountColor =
             isIncome ? theme.indicatorPositive : theme.indicatorNegative;
 
-        return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-          decoration: BoxDecoration(
-            color: theme.surfacePrimary,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: theme.borderHairline, width: 1),
+        return GestureDetector(
+          onTap: () => unawaited(
+            AddTransactionSheet.showBlurredModal(
+              context,
+              theme: theme,
+              existingEntry: entry,
+              onSave: ({
+                required String type,
+                required double amount,
+                String category = 'General',
+                String? description,
+              }) =>
+                  onUpdate(
+                id: entry.id,
+                type: type,
+                amount: amount,
+                category: category,
+                description: description,
+              ),
+            ),
           ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      entry.category.toUpperCase(),
-                      style: TextStyle(
-                        color: theme.textPrimary,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 1.1,
-                      ),
-                    ),
-                    if (entry.description != null &&
-                        entry.description!.trim().isNotEmpty) ...[
-                      const SizedBox(height: 4),
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            decoration: BoxDecoration(
+              color: theme.surfacePrimary,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: theme.borderHairline, width: 1),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                       Text(
-                        entry.description!,
+                        entry.category.toUpperCase(),
                         style: TextStyle(
-                          color: theme.textSecondary,
+                          color: theme.textPrimary,
                           fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 1.1,
                         ),
                       ),
+                      if (entry.description != null &&
+                          entry.description!.trim().isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          entry.description!,
+                          style: TextStyle(
+                            color: theme.textSecondary,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
-                ),
-              ),
-              const SizedBox(width: 12),
-              Text(
-                '$amountPrefix${entry.amount.toStringAsFixed(2)}',
-                style: TextStyle(
-                  color: amountColor,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(width: 10),
-              GestureDetector(
-                onTap: () => unawaited(onDelete(entry.id)),
-                behavior: HitTestBehavior.opaque,
-                child: Padding(
-                  padding: const EdgeInsets.all(4),
-                  child: Icon(
-                    Icons.close,
-                    size: 16,
-                    color: theme.textMuted,
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(width: 12),
+                Text(
+                  '$amountPrefix${entry.amount.toStringAsFixed(2)}',
+                  style: TextStyle(
+                    color: amountColor,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                GestureDetector(
+                  onTap: () => unawaited(onDelete(entry.id)),
+                  behavior: HitTestBehavior.opaque,
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(
+                      Icons.close,
+                      size: 16,
+                      color: theme.textMuted,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         );
       },
@@ -111,14 +145,15 @@ class LedgerPanel extends StatelessWidget {
   }
 }
 
-/// Bottom sheet composer for adding a new income or expense entry,
-/// styled from [ThemeSlots.expenseModal] with a full-screen blurred backdrop.
+/// Bottom sheet composer for creating or editing an income/expense entry,
+/// styled from [ThemeSlots.expenseModal].
 class AddTransactionSheet extends StatefulWidget {
   final ThemeSlots theme;
+  final LedgerEntry? existingEntry;
   final Future<bool> Function({
     required String type,
     required double amount,
-    required String category,
+    String category,
     String? description,
   }) onSave;
 
@@ -126,46 +161,41 @@ class AddTransactionSheet extends StatefulWidget {
     super.key,
     required this.theme,
     required this.onSave,
+    this.existingEntry,
   });
 
-  /// Presents the expense/income entry sheet over a blurred dashboard backdrop.
+  /// Presents the expense/income entry sheet over a dimmed dashboard backdrop.
   /// Tapping outside the modal container dismisses it cleanly.
   static Future<void> showBlurredModal(
     BuildContext context, {
     required ThemeSlots theme,
+    LedgerEntry? existingEntry,
     required Future<bool> Function({
       required String type,
       required double amount,
-      required String category,
+      String category,
       String? description,
     }) onSave,
   }) {
-    final modalCfg = theme.expenseModal;
-
     return showGeneralDialog<void>(
       context: context,
       barrierDismissible: true,
       barrierLabel: 'Dismiss expense entry modal',
-      barrierColor: modalCfg.backdropColor,
-      transitionDuration: const Duration(milliseconds: 220),
+      barrierColor: theme.canvasBase.withAlpha(220),
+      transitionDuration: const Duration(milliseconds: 180),
       pageBuilder: (dialogContext, _, __) {
-        return BackdropFilter(
-          filter: ImageFilter.blur(
-            sigmaX: modalCfg.backdropBlurSigma,
-            sigmaY: modalCfg.backdropBlurSigma,
-          ),
-          child: SafeArea(
-            top: false,
-            child: Align(
-              alignment: Alignment.bottomCenter,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 560),
-                child: Material(
-                  color: Colors.transparent,
-                  child: AddTransactionSheet(
-                    theme: theme,
-                    onSave: onSave,
-                  ),
+        return SafeArea(
+          top: false,
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: Material(
+                color: Colors.transparent,
+                child: AddTransactionSheet(
+                  theme: theme,
+                  existingEntry: existingEntry,
+                  onSave: onSave,
                 ),
               ),
             ),
@@ -182,7 +212,7 @@ class AddTransactionSheet extends StatefulWidget {
           opacity: curved,
           child: SlideTransition(
             position: Tween<Offset>(
-              begin: const Offset(0, 0.16),
+              begin: const Offset(0, 0.12),
               end: Offset.zero,
             ).animate(curved),
             child: child,
@@ -203,6 +233,20 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
   String _type = 'expense';
   bool _saving = false;
 
+  bool get _isEditing => widget.existingEntry != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existingEntry;
+    if (existing != null) {
+      _type = existing.type;
+      _amountCtrl.text = existing.amount.toStringAsFixed(2);
+      _categoryCtrl.text = existing.category;
+      _descCtrl.text = existing.description ?? '';
+    }
+  }
+
   Future<void> _submit() async {
     if (_saving) return;
 
@@ -214,13 +258,8 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
       return;
     }
 
-    final category = _categoryCtrl.text.trim();
-    if (category.isEmpty) {
-      presentDomainError(
-        DomainException.ledger('Category cannot be empty.'),
-      );
-      return;
-    }
+    final rawCategory = _categoryCtrl.text.trim();
+    final category = rawCategory.isEmpty ? 'General' : rawCategory;
 
     setState(() => _saving = true);
     try {
@@ -237,7 +276,8 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
       presentDomainError(
         e,
         fallbackDomain: ErrorDomain.ledger,
-        genericMessage: 'Failed to record entry.',
+        genericMessage:
+            _isEditing ? 'Failed to update entry.' : 'Failed to record entry.',
       );
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -278,6 +318,9 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
   Widget build(BuildContext context) {
     final t = widget.theme;
     final cfg = t.expenseModal;
+    final headerTitle = _isEditing ? 'EDIT ENTRY' : cfg.titleText.toUpperCase();
+    final ctaLabel =
+        _saving ? 'SAVING...' : (_isEditing ? 'UPDATE ENTRY' : 'SAVE ENTRY');
 
     return Container(
       decoration: BoxDecoration(
@@ -314,7 +357,7 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
             ),
             const SizedBox(height: 14),
             Text(
-              cfg.titleText.toUpperCase(),
+              headerTitle,
               style: TextStyle(
                 color: cfg.titleColor,
                 fontSize: 11,
@@ -343,6 +386,7 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
             const SizedBox(height: 16),
             TextField(
               controller: _amountCtrl,
+              autofocus: !_isEditing,
               keyboardType:
                   const TextInputType.numberWithOptions(decimal: true),
               cursorColor: t.textPrimary,
@@ -354,7 +398,10 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
               controller: _categoryCtrl,
               cursorColor: t.textPrimary,
               style: TextStyle(color: t.textPrimary),
-              decoration: _modalInputDecoration(cfg, 'Category'),
+              decoration: _modalInputDecoration(
+                cfg,
+                'Category (default: General)',
+              ),
             ),
             const SizedBox(height: 12),
             TextField(
@@ -365,7 +412,7 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
             ),
             const SizedBox(height: 20),
             PillButton(
-              label: _saving ? 'SAVING...' : 'SAVE ENTRY',
+              label: ctaLabel,
               isPrimaryCta: true,
               theme: t,
               onTap: _submit,

@@ -1,19 +1,11 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:ztar/core/theme/theme_slots.dart';
 
-/// Full-viewport 3-layer background stack for the dashboard:
-///
-/// ```
-/// Stack(
-///   children: [
-///     1. Base solid fill inherited from [ThemeSlots.canvasBase]
-///     2. Full-width 1:1 SVG overlay with external tint & opacity controls
-///     3. Bottom-to-top linear gradient using [ThemeSlots.backgroundGradientFadeEnd] stop
-///   ],
-/// )
-/// ```
+/// 3-layer background that rasterizes the SVG tile once into a GPU [ui.Image]
+/// so scrolling, swiping, and keyboard animations never re-tessellate vectors.
 class DashboardBackground extends StatefulWidget {
   final ThemeSlots theme;
 
@@ -27,133 +19,155 @@ class DashboardBackground extends StatefulWidget {
 }
 
 class _DashboardBackgroundState extends State<DashboardBackground> {
-  PictureInfo? _pictureInfo;
-  String? _loadedPath;
+  ui.Image? _tileImage;
+  String? _loadedAssetPath;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_loadSvgAsset());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        unawaited(_rasterizeSvgTile());
+      }
+    });
   }
 
   @override
   void didUpdateWidget(covariant DashboardBackground oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.theme.backgroundSvgPath != widget.theme.backgroundSvgPath) {
-      unawaited(_loadSvgAsset());
+      unawaited(_rasterizeSvgTile());
     }
   }
 
-  Future<void> _loadSvgAsset() async {
+  Future<void> _rasterizeSvgTile() async {
     final path = widget.theme.backgroundSvgPath;
-    if (path.isEmpty || path == _loadedPath) return;
+    if (path.isEmpty || path == _loadedAssetPath) return;
 
     try {
       final info = await vg.loadPicture(SvgAssetLoader(path), null);
-      if (!mounted) return;
+      final srcW = info.size.width;
+      final srcH = info.size.height;
+      if (srcW <= 0 || srcH <= 0) {
+        info.picture.dispose();
+        return;
+      }
+
+      // Rasterize at 720px logical width once into a reusable GPU texture
+      const int targetW = 720;
+      final int targetH = (targetW * (srcH / srcW)).round().clamp(1, 2048);
+      final scale = targetW / srcW;
+
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      canvas.scale(scale, scale);
+      canvas.drawPicture(info.picture);
+      final scaledPicture = recorder.endRecording();
+      info.picture.dispose();
+
+      final rasterized = await scaledPicture.toImage(targetW, targetH);
+      scaledPicture.dispose();
+
+      if (!mounted) {
+        rasterized.dispose();
+        return;
+      }
 
       setState(() {
-        _pictureInfo = info;
-        _loadedPath = path;
+        _tileImage?.dispose();
+        _tileImage = rasterized;
+        _loadedAssetPath = path;
       });
     } catch (_) {
-      // Gracefully keep base fill + gradient if asset path is missing
+      // Fall back to base + gradient layers if SVG asset is unavailable
     }
   }
 
   @override
   void dispose() {
-    _pictureInfo = null;
+    _tileImage?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final t = widget.theme;
-    final fadeEnd = t.backgroundGradientFadeEnd.clamp(0.05, 1.0);
-    final bottomColor = t.backgroundGradientBottom;
-    final transparentBottom = bottomColor.withAlpha(0);
+    final tintedColor = t.backgroundSvgTint.withValues(
+      alpha: t.backgroundSvgOpacity.clamp(0.0, 1.0),
+    );
 
-    return Positioned.fill(
-      child: IgnorePointer(
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            // Layer 1: Theme-inherited base background color
-            ColoredBox(color: t.canvasBase),
-
-            // Layer 2: Tinted & opacity-controlled full-width SVG layer
-            if (_pictureInfo != null)
-              Opacity(
-                opacity: t.backgroundSvgOpacity.clamp(0.0, 1.0),
-                child: ColorFiltered(
-                  colorFilter: ColorFilter.mode(
-                    t.backgroundSvgTint,
-                    BlendMode.srcIn,
-                  ),
-                  child: CustomPaint(
-                    painter: _VerticalFullWidthSvgPainter(
-                      pictureInfo: _pictureInfo!,
-                    ),
-                  ),
-                ),
+    return RepaintBoundary(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ColoredBox(color: t.canvasBase),
+          if (_tileImage != null)
+            CustomPaint(
+              painter: _CachedImageTilePainter(
+                tile: _tileImage!,
+                tint: tintedColor,
               ),
-
-            // Layer 3: Controlled bottom-to-top black -> transparent gradient
-            DecoratedBox(
+              isComplex: false,
+              willChange: false,
+            ),
+          IgnorePointer(
+            child: DecoratedBox(
               decoration: BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.bottomCenter,
                   end: Alignment.topCenter,
-                  stops: [0.0, fadeEnd, 1.0],
-                  colors: [
-                    bottomColor,
-                    transparentBottom,
-                    transparentBottom,
+                  colors: <Color>[
+                    t.backgroundGradientBottom,
+                    t.backgroundGradientBottom.withAlpha(0),
+                  ],
+                  stops: <double>[
+                    0.0,
+                    t.backgroundGradientFadeEnd.clamp(0.05, 1.0),
                   ],
                 ),
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 }
 
-class _VerticalFullWidthSvgPainter extends CustomPainter {
-  final PictureInfo pictureInfo;
+class _CachedImageTilePainter extends CustomPainter {
+  final ui.Image tile;
+  final Color tint;
 
-  const _VerticalFullWidthSvgPainter({
-    required this.pictureInfo,
+  const _CachedImageTilePainter({
+    required this.tile,
+    required this.tint,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
-    final srcWidth = pictureInfo.size.width;
-    final srcHeight = pictureInfo.size.height;
-    if (srcWidth <= 0 || srcHeight <= 0 || size.width <= 0) return;
+    if (size.width <= 0 || size.height <= 0) return;
 
-    final scale = size.width / srcWidth;
-    final tileHeight = srcHeight * scale;
-    if (tileHeight <= 0) return;
+    final srcRect = Rect.fromLTWH(
+      0,
+      0,
+      tile.width.toDouble(),
+      tile.height.toDouble(),
+    );
+    final tileHeight = size.width * (tile.height / tile.width);
+    final paint = Paint()
+      ..filterQuality = FilterQuality.low
+      ..colorFilter = ColorFilter.mode(tint, BlendMode.srcIn);
 
-    canvas.save();
-    canvas.clipRect(Offset.zero & size);
-
-    for (double y = 0; y < size.height; y += tileHeight) {
-      canvas.save();
-      canvas.translate(0, y);
-      canvas.scale(scale, scale);
-      canvas.drawPicture(pictureInfo.picture);
-      canvas.restore();
+    var y = 0.0;
+    while (y < size.height) {
+      final dstRect = Rect.fromLTWH(0, y, size.width, tileHeight);
+      canvas.drawImageRect(tile, srcRect, dstRect, paint);
+      y += tileHeight;
     }
-
-    canvas.restore();
   }
 
   @override
-  bool shouldRepaint(covariant _VerticalFullWidthSvgPainter oldDelegate) {
-    return oldDelegate.pictureInfo != pictureInfo;
+  bool shouldRepaint(covariant _CachedImageTilePainter oldDelegate) {
+    return oldDelegate.tile != tile || oldDelegate.tint != tint;
   }
 }
